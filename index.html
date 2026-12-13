@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐺</text></svg>">
+<title>人狼の村（仮称）</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0e18;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;color:#eee}
+  #game{position:fixed;inset:0}
+  canvas{display:block}
+  #hud{position:fixed;top:10px;left:10px;background:rgba(10,14,24,.72);border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.55;pointer-events:none;max-width:46vw}
+  #hud b{color:#ffd97a}
+  #phase{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(10,14,24,.78);border:1px solid rgba(255,217,122,.45);color:#ffd97a;border-radius:999px;padding:7px 22px;font-size:16px;letter-spacing:.12em;pointer-events:none;white-space:nowrap}
+  #dialogue{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;width:min(860px,94vw);background:rgba(8,10,18,.88);border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:14px 20px 16px;box-sizing:border-box}
+  #speaker{color:#ffd97a;font-weight:700;font-size:15px;margin-bottom:4px}
+  #line{font-size:17px;line-height:1.65;min-height:1.65em}
+  #controls{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{background:#2a3350;color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:8px 16px;font-size:14px;cursor:pointer}
+  button:hover{background:#3a4670}
+  button:disabled{opacity:.45;cursor:default}
+  #say{flex:1;min-width:180px;background:#141a2c;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:9px 12px;font-size:14px}
+  #log{position:fixed;top:64px;right:10px;width:min(320px,42vw);max-height:52vh;overflow-y:auto;background:rgba(10,14,24,.66);border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6}
+  #log .who{color:#ffd97a;font-weight:700}
+  #staminaWrap{position:fixed;left:14px;bottom:18px;width:170px;height:10px;background:rgba(255,255,255,.15);border-radius:5px;overflow:hidden}
+  #stamina{height:100%;width:100%;background:#7ad97a}
+  #hint{position:fixed;left:14px;bottom:36px;font-size:12px;color:rgba(255,255,255,.75);text-shadow:0 1px 3px #000}
+  #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)}
+</style>
+<script type="importmap">
+{"imports":{"three":"./vendor/three/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="vignette"></div>
+<div id="phase">村に着いた</div>
+<div id="hud"></div>
+<div id="log"></div>
+<div id="hint">WASD 移動 / Shift ダッシュ / ドラッグ 視点 / E 行動</div>
+<div id="staminaWrap"><div id="stamina"></div></div>
+<div id="dialogue">
+  <div id="speaker"></div>
+  <div id="line"></div>
+  <div id="controls"></div>
+</div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

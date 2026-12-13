@@ -52,7 +52,7 @@ const people = [
   suspicion: 'まだ定まっていない', mesh: null, home: null, targetPos: null, waypoints: [],
   speed: 2.6, hidden: false, nightAction: null, attackCd: 0, animPhase: Math.random() * 6,
   lanternOn: false, energy: 100, sleeping: false, sneaking: false, alert: 0, noiseCd: 0, lightPlan: null,
-  prevPos: null, moveSpeed: 0,
+  prevPos: null, moveSpeed: 0, wolfForm: false,
 }));
 const player = people[0];
 
@@ -74,6 +74,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0d1322);
 scene.fog = new THREE.FogExp2(0x141c30, 0.016);
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 300);
+const eyeLight = new THREE.PointLight(0xffbe5a, 0, 15, 1.7); scene.add(eyeLight);
 
 const hemi = new THREE.HemisphereLight(0x8aa3cc, 0x1c2418, 0.9);
 scene.add(hemi);
@@ -86,25 +87,78 @@ scene.add(moon);
 const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(3, 24, 24), new THREE.MeshBasicMaterial({ color: 0xf2ead0 }));
 moonMesh.position.set(-70, 55, -90); scene.add(moonMesh);
 
-const ground = new THREE.Mesh(new THREE.CircleGeometry(70, 48), new THREE.MeshStandardMaterial({ color: 0x2c3a2a, roughness: 1 }));
+// 質感テクスチャ（手続き生成。単色プリミティブから質感のある見た目へ）
+function canvasTex(draw, rx = 4, ry = 4) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  draw(cv.getContext('2d'), 256);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const rnd = (a, b) => a + Math.random() * (b - a);
+const grassTex = canvasTex((c, S) => {
+  c.fillStyle = '#2c3a2a'; c.fillRect(0, 0, S, S);
+  for (let i = 0; i < 5200; i++) { c.fillStyle = `rgba(${40 + rnd(0, 50)},${70 + rnd(0, 60)},${35 + rnd(0, 35)},.55)`; c.fillRect(rnd(0, S), rnd(0, S), 2, rnd(3, 8)); }
+  for (let i = 0; i < 260; i++) { c.fillStyle = 'rgba(90,80,55,.35)'; c.beginPath(); c.arc(rnd(0, S), rnd(0, S), rnd(2, 7), 0, 7); c.fill(); }
+}, 26, 26);
+const stoneTex = canvasTex((c, S) => {
+  c.fillStyle = '#57504a'; c.fillRect(0, 0, S, S);
+  const n = 5, cell = S / n;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const g = 78 + rnd(-14, 18);
+    c.fillStyle = `rgb(${g + 8},${g},${g - 8})`;
+    c.beginPath(); c.roundRect(x * cell + 3, y * cell + 3, cell - 6, cell - 6, 9); c.fill();
+    for (let i = 0; i < 40; i++) { c.fillStyle = 'rgba(0,0,0,.14)'; c.fillRect(x * cell + rnd(4, cell - 4), y * cell + rnd(4, cell - 4), 2, 2); }
+  }
+}, 7, 7);
+const dirtTex = canvasTex((c, S) => {
+  c.fillStyle = '#4c4438'; c.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2400; i++) { const g = 58 + rnd(0, 42); c.fillStyle = `rgba(${g + 14},${g},${g - 16},.6)`; c.fillRect(rnd(0, S), rnd(0, S), rnd(2, 6), rnd(2, 5)); }
+}, 2, 12);
+const plasterTex = canvasTex((c, S) => {
+  c.fillStyle = '#cbb99e'; c.fillRect(0, 0, S, S);
+  for (let i = 0; i < 3200; i++) { c.fillStyle = `rgba(${140 + rnd(0, 70)},${118 + rnd(0, 55)},${88 + rnd(0, 40)},.28)`; c.fillRect(rnd(0, S), rnd(0, S), rnd(2, 7), rnd(2, 5)); }
+  c.fillStyle = 'rgba(74,54,38,.85)';
+  c.fillRect(0, 0, S, 14); c.fillRect(0, S - 14, S, 14); c.fillRect(0, 0, 14, S); c.fillRect(S - 14, 0, 14, S);
+  c.fillRect(S / 2 - 7, 0, 14, S);
+}, 2, 1.4);
+const woodTex = canvasTex((c, S) => {
+  c.fillStyle = '#6d5138'; c.fillRect(0, 0, S, S);
+  for (let x = 0; x < S; x += 36) {
+    c.fillStyle = `rgba(${92 + rnd(0, 26)},${66 + rnd(0, 18)},${42 + rnd(0, 12)},1)`; c.fillRect(x, 0, 34, S);
+    for (let i = 0; i < 26; i++) { c.strokeStyle = 'rgba(52,36,22,.4)'; c.beginPath(); const gx = x + rnd(3, 31); c.moveTo(gx, 0); c.bezierCurveTo(gx + rnd(-4, 4), S * .33, gx + rnd(-4, 4), S * .66, gx, S); c.stroke(); }
+    c.fillStyle = 'rgba(30,20,12,.8)'; c.fillRect(x + 34, 0, 2, S);
+  }
+}, 3, 1.6);
+const roofTex = canvasTex((c, S) => {
+  c.fillStyle = '#43302c'; c.fillRect(0, 0, S, S);
+  for (let y = 0; y < S; y += 30) for (let x = -20; x < S; x += 42) {
+    const ox = x + ((y / 30) % 2) * 21;
+    c.fillStyle = `rgb(${74 + rnd(0, 26)},${50 + rnd(0, 16)},${44 + rnd(0, 12)})`;
+    c.beginPath(); c.roundRect(ox + 2, y + 2, 38, 27, 7); c.fill();
+    c.fillStyle = 'rgba(0,0,0,.32)'; c.fillRect(ox + 2, y + 24, 38, 5);
+  }
+}, 4, 3);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(70, 48), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-const plaza = new THREE.Mesh(new THREE.CircleGeometry(13, 36), new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 1 }));
+const plaza = new THREE.Mesh(new THREE.CircleGeometry(13, 36), new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 1 }));
 plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.02; plaza.receiveShadow = true; scene.add(plaza);
 // 家へ続く小道
 people.forEach((p, i) => {
   const ang = (i / people.length) * Math.PI * 2 + 0.35;
-  const path = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 24), new THREE.MeshStandardMaterial({ color: 0x4c4438, roughness: 1 }));
+  const path = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 24), new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1 }));
   path.rotation.x = -Math.PI / 2; path.rotation.z = -ang;
   path.position.set(Math.sin(ang) * 19, 0.015, Math.cos(ang) * 19);
   path.receiveShadow = true; scene.add(path);
 });
 
-function box(w, h, d, color, x, y, z, ry = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.9 }));
+function box(w, h, d, color, x, y, z, ry = 0, tex = null) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial(tex ? { color, map: tex, roughness: 0.92 } : { color, roughness: 0.9 }));
   m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; scene.add(m); return m;
 }
 function roof(w, h, d, color, x, y, z, ry = 0) {
-  const m = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, h, 4), new THREE.MeshStandardMaterial({ color, roughness: 0.95 }));
+  const m = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, h, 4), new THREE.MeshStandardMaterial({ color, map: roofTex, roughness: 0.95 }));
   m.position.set(x, y, z); m.rotation.y = ry + Math.PI / 4; m.castShadow = true; scene.add(m); return m;
 }
 const streetLamps = [];
@@ -124,7 +178,7 @@ function setStreetLamps(on) {
 
 // 公民館（中央）
 const hallPos = new THREE.Vector3(0, 0, -16);
-box(14, 5.5, 9, 0x7a6248, hallPos.x, 2.75, hallPos.z);
+box(14, 5.5, 9, 0xb59a78, hallPos.x, 2.75, hallPos.z, 0, woodTex);
 roof(15, 3.6, 10, 0x4a3230, hallPos.x, 7.3, hallPos.z);
 box(2.2, 3.4, 0.3, 0x3a2a1c, hallPos.x, 1.7, hallPos.z + 4.6);
 for (const dx of [-4.5, 4.5]) {
@@ -151,7 +205,7 @@ people.forEach((p, i) => {
   const x = Math.sin(ang) * r, z = Math.cos(ang) * r;
   p.home = new THREE.Vector3(x, 0, z);
   const ry = Math.atan2(-x, -z);
-  box(5.4, 3.6, 4.6, houseColors[i], x, 1.8, z, ry);
+  box(5.4, 3.6, 4.6, houseColors[i], x, 1.8, z, ry, plasterTex);
   roof(6.2, 2.6, 5.4, 0x3e2f2c, x, 4.9, z, ry);
   const door = box(1.1, 2.2, 0.18, 0x33241a, x - Math.sin(ang) * 2.45, 1.1, z - Math.cos(ang) * 2.45, ry);
   door.castShadow = false;
@@ -295,6 +349,7 @@ people.slice(1).forEach((p, i) => {
 people.forEach((p) => { p.prevPos.copy(p.mesh.position); });
 
 function setWolfForm(p, on) {
+  p.wolfForm = on;
   const w = p.mesh.userData.wolfParts.userData;
   Object.values(w).forEach((v) => {
     if (Array.isArray(v)) v.forEach((m) => { m.visible = on; });
@@ -306,8 +361,8 @@ function setWolfForm(p, on) {
 // ---------- 明かり・視界・足音 ----------
 function sightRadius(p) {
   if (state.phase !== 'night') return 99;
-  if (p.role === 'wolf') return 30; // 夜行性: 暗闇が見える
-  return p.lanternOn ? 15 : 5;
+  if (p.role === 'wolf' && p.wolfForm) return 30; // 狼の姿だけ夜視
+  return p.lanternOn ? 13 : 4;
 }
 function setLantern(p, on, witnessed = true) {
   if (p.lanternOn === on) return;
@@ -361,7 +416,7 @@ function noiseUpdate(dt) {
         // 村人AI: 足音に気づいて逃げ出し、見たことを覚える
         if (w.alert <= 0) {
           const who = src.isPlayer ? '旅人（あなた）' : src.name;
-          const text = `${state.day}日目の夜、${who}が${loud ? '走って近づいてくる足音' : '近づいてくる気配'}に気づいて逃げた`;
+          const text = `${state.day}日目の夜、${src.wolfForm ? '狼の姿の' : '人間の姿の'}${who}が${loud ? '走って近づいてくる足音' : '近づいてくる気配'}に気づいて逃げた`;
           if (!w.witnesses.includes(text)) w.witnesses.push(text);
         }
         w.alert = 6;
@@ -503,6 +558,12 @@ addEventListener('keydown', (e) => {
   if (k === 'e') onAction();
   if (k === 'f') onRoleAction();
   if (k === 'l' && state.phase === 'night' && player.alive && !state.playerHidden) { setLantern(player, !player.lanternOn); hud(); }
+  if (k === 'r' && state.phase === 'night' && player.alive && player.role === 'wolf' && !state.playerHidden) {
+    setWolfForm(player, !player.wolfForm);
+    if (player.wolfForm) { setLantern(player, false, false); say('変身', '狼の姿になった。暗闇が見え、襲撃できる。明かりは消えた。Rキーで人間に戻る。'); }
+    else { setLantern(player, true, false); say('変身', '人間の姿に戻った。明かりを持ち、村人に紛れられる。襲撃はできない。'); }
+    hud();
+  }
   if (k === 'c' && state.phase === 'night' && player.alive) {
     player.sneaking = !player.sneaking;
     say('忍び足', player.sneaking ? '忍び足になった。遅いが、足音はほぼしない。' : '忍び足をやめた。');
@@ -510,13 +571,13 @@ addEventListener('keydown', (e) => {
   }
 });
 addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-let camYaw = 0, camPitch = 0.4, camDist = 10.5, dragging = false, lastX = 0, lastY = 0;
+let camYaw = 0, camPitch = 0, camDist = 10.5, dragging = false, lastX = 0, lastY = 0; // 一人称: ドラッグで見回す
 renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
 addEventListener('pointerup', () => { dragging = false; });
 addEventListener('pointermove', (e) => {
   if (!dragging) return;
   camYaw -= (e.clientX - lastX) * 0.005;
-  camPitch = Math.max(0.06, Math.min(1.2, camPitch + (e.clientY - lastY) * 0.004));
+  camPitch = Math.max(-0.85, Math.min(0.85, camPitch + (e.clientY - lastY) * 0.004));
   lastX = e.clientX; lastY = e.clientY;
 });
 addEventListener('wheel', (e) => {
@@ -550,7 +611,7 @@ function movePlayer(dt) {
   stamina = Math.max(0, Math.min(staminaCap, stamina + (dash ? -dt * 0.3 : dt * 0.22)));
   $('stamina').style.width = `${stamina * 100}%`;
   if (!f && !r) return;
-  const wolfBoost = state.phase === 'night' && player.role === 'wolf' ? 1.35 : 1;
+  const wolfBoost = state.phase === 'night' && player.role === 'wolf' && player.wolfForm ? 1.35 : 1;
   const speed = (player.sneaking ? 1.9 : dash ? 8.8 : 4.7) * (player.sneaking ? 1 : wolfBoost) * (0.82 + 0.18 * (player.energy / 100));
   const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
   const vx = (-sin * f + cos * r), vz = (-cos * f - sin * r);
@@ -572,7 +633,7 @@ function moveNpc(p, dt) {
   const dist = to.length();
   if (dist < 0.45) { p.targetPos = null; return; }
   to.normalize();
-  const sp = p.sneaking ? 1.6 : (p.nightAction === 'flee' || p.nightAction === 'bell-run') ? 4.6 : p.speed * (state.phase === 'night' && p.role === 'wolf' ? 1.9 : 1) * (0.82 + 0.18 * (p.energy / 100));
+  const sp = p.sneaking ? 1.6 : (p.nightAction === 'flee' || p.nightAction === 'bell-run') ? 4.6 : p.speed * (state.phase === 'night' && p.role === 'wolf' && p.wolfForm ? 1.9 : 1) * (0.82 + 0.18 * (p.energy / 100));
   p.mesh.position.addScaledVector(to, sp * dt);
   const targetRot = Math.atan2(to.x, to.z);
   let diff = targetRot - p.mesh.rotation.y;
@@ -629,7 +690,8 @@ function recordWitnesses(attacker, victim, what) {
     const d = w.mesh.position.distanceTo(victim.mesh.position);
     const radius = w.hidden ? 7 : sightRadius(w);
     if (d < radius && Math.random() < 1.15 - d / radius) {
-      const text = `${state.day}日目の夜、${victim.name}の近くで${attacker.isPlayer ? '旅人（あなた）' : attacker.name}らしい影が${what}のを見た`;
+      const form = attacker.role === 'wolf' ? (attacker.wolfForm ? '狼の姿の' : '人間の姿の') : '';
+      const text = `${state.day}日目の夜、${victim.name}の近くで${form}${attacker.isPlayer ? '旅人（あなた）' : attacker.name}らしい影が${what}のを見た`;
       if (!w.witnesses.includes(text)) w.witnesses.push(text);
     }
   }
@@ -820,10 +882,10 @@ function startNight() {
   people.filter((p) => p.alive && !p.isPlayer).forEach(assignNightBehavior);
   people.forEach((p) => {
     p.attackCd = 0;
-    if (p.role === 'wolf' && p.alive) setWolfForm(p, true);
+    if (p.role === 'wolf' && p.alive) setWolfForm(p, false); // 夜の始まりは人間の姿で明かりを持つ
   });
   const guide = {
-    wolf: '夜だ。村の明かりは消えた。お前は夜行性で暗闇が見える。Lキーで明かりを消して忍び寄れ。Cキー忍び足なら確実に襲える。ダッシュは足音でバレる。',
+    wolf: '夜だ。今は人間の姿で明かりを持っている。Rキーで狼の姿になれば暗闇が見えて襲撃できるが、見られれば姿が議論材料になる。Cキー忍び足なら確実に襲える。ダッシュは足音でバレる。',
     seer: '夜だ。明かりの範囲しか見えない。占い道具は自分の家にある。帰って籠らないと占えない。Lキーで消灯できるが、見られていたら議論材料になる。',
     guard: '夜だ。明かりの範囲しか見えない。守る相手の家前へ行きEキーで見張れ。家で寝れば体力が回復する。',
     hunter: '夜だ。明かりの範囲しか見えない。見回りながら人狼を探せ。Fキーで撃てる。弾は2発。',
@@ -930,6 +992,7 @@ function onRoleAction() {
   if (state.phase !== 'night' || !player.alive || state.over || state.playerHidden) return;
   if (player.role === 'hunter') return shoot();
   if (player.role === 'wolf') {
+    if (!player.wolfForm) { say('襲撃', '人間の姿では襲えない。Rキーで狼の姿になれ。'); return; }
     if (state.lungeCd > 0) return;
     state.lungeCd = 2.2;
     const fwd = new THREE.Vector3(Math.sin(player.mesh.rotation.y), 0, Math.cos(player.mesh.rotation.y));
@@ -975,6 +1038,7 @@ function wolfAiUpdate(w, dt) {
   if (!w.huntTarget || !w.huntTarget.alive || w.huntTarget.hidden) {
     w.huntTarget = w.attackCd > 0 ? null : pickPrey(w);
     if (!w.huntTarget) {
+      if (w.wolfForm) { setWolfForm(w, false); setLantern(w, true, false); } // 待機中は人間の姿で紛れる
       // 次の出撃まで物陰で待つ
       if (!w.targetPos) w.targetPos = new THREE.Vector3((Math.random() - 0.5) * 30, 0, 14 + Math.random() * 12);
       return;
@@ -984,6 +1048,7 @@ function wolfAiUpdate(w, dt) {
   w.targetPos = t.mesh.position.clone();
   // 隠密: 近づいたら明かりを消して忍び足。相手が警戒したら追いかける
   const distT = w.mesh.position.distanceTo(t.mesh.position);
+  if (distT < 16 && !w.wolfForm) { setWolfForm(w, true); setLantern(w, false, false); }
   if (distT < 15 && t.alert <= 0) { setLantern(w, false); w.sneaking = true; }
   else if (t.alert > 0) { w.sneaking = false; }
   else if (distT >= 22) { w.sneaking = false; }
@@ -1047,7 +1112,7 @@ function playerWolfUpdate(dt) {
   if (state.bellRung) return; // 鐘の後は全員の目があり襲えない
   player.attackCd = Math.max(0, player.attackCd - dt);
   state.lungeCd = Math.max(0, state.lungeCd - dt);
-  if (player.role !== 'wolf' || !player.alive || player.attackCd > 0) return;
+  if (player.role !== 'wolf' || !player.wolfForm || !player.alive || player.attackCd > 0) return;
   const victim = people.find((p) => p.alive && !p.isPlayer && p.role !== 'wolf' && !p.hidden
     && p.mesh.position.distanceTo(player.mesh.position) < 1.65);
   if (!victim) return;
@@ -1146,7 +1211,7 @@ function intro() {
 showRoleCard();
 
 // QA用フック
-window.__WEREWOLF__ = { people, player, state, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH };
+window.__WEREWOLF__ = { people, player, state, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, getCam: () => ({ camYaw, camPitch }) };
 
 // ---------- ループ ----------
 const clock = new THREE.Clock();
@@ -1161,28 +1226,28 @@ function animate() {
   people.forEach((p) => animatePerson(p, dt, t));
   updatePrompt();
   const target = player.mesh.position;
-  const effDist = state.phase === 'night' ? Math.min(camDist, player.role === 'wolf' ? 9 : 7.5) : camDist;
-  const desired = new THREE.Vector3(
-    target.x + Math.sin(camYaw) * Math.cos(camPitch) * effDist,
-    target.y + Math.sin(camPitch) * effDist + 1.7,
-    target.z + Math.cos(camYaw) * Math.cos(camPitch) * effDist,
-  );
+  // 一人称: 目の位置から、明かりの範囲だけが見える
+  player.mesh.visible = false;
+  const eye = new THREE.Vector3(target.x, target.y + 2.08, target.z);
+  const fwd = new THREE.Vector3(-Math.sin(camYaw) * Math.cos(camPitch), -Math.sin(camPitch), -Math.cos(camYaw) * Math.cos(camPitch));
   // 視界表現: 明かりの範囲しか分からない
   const vig = $('vignette');
   if (state.phase === 'night') {
     vig.style.background = player.sleeping
       ? 'radial-gradient(ellipse at center, rgba(0,0,0,.88) 30%, rgba(0,0,0,.99) 78%)'
-      : player.role === 'wolf'
-        ? 'radial-gradient(ellipse at center, rgba(10,30,18,.12) 42%, rgba(2,10,6,.72) 100%)'
+      : player.role === 'wolf' && player.wolfForm
+        ? 'radial-gradient(ellipse at center, rgba(10,30,18,.25) 30%, rgba(2,10,6,.88) 78%)'
         : player.lanternOn
-          ? 'radial-gradient(ellipse at center, transparent 34%, rgba(0,0,0,.93) 82%)'
-          : 'radial-gradient(ellipse at center, rgba(0,0,0,.72) 12%, rgba(0,0,0,.99) 58%)';
+          ? 'radial-gradient(ellipse at center, transparent 22%, rgba(0,0,0,.96) 62%)'
+          : 'radial-gradient(ellipse at center, rgba(0,0,0,.85) 8%, rgba(0,0,0,.995) 42%)';
   } else {
     vig.style.background = 'radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)';
   }
-  camPos.lerp(desired, Math.min(1, dt * 7));
-  camera.position.copy(camPos);
-  camera.lookAt(target.x, target.y + 1.65, target.z);
+  camera.position.copy(eye);
+  camera.lookAt(eye.clone().add(fwd));
+  // 一人称の手元明かり（自分の体は描かないので光源を目元に置く）
+  eyeLight.position.copy(eye).addScaledVector(fwd, 0.6);
+  eyeLight.intensity = state.phase === 'night' && player.lanternOn && !player.sleeping ? 11 : 0;
   renderer.render(scene, camera);
 }
 animate();

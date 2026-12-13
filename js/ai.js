@@ -52,7 +52,10 @@ export async function generateDiscussion(state) {
           : p.role === 'seer' && p.knowledge.length
             ? `占い結果: ${p.knowledge.join(' / ')}。公表するかは自分で判断。`
             : '特別な情報はない。';
-      return `- ${p.name}（${p.age}歳・${p.job}）性格:${p.personality} 口調:${p.speech} 一人称:${p.pronoun} 役職:${ROLE_JP[p.role]} ${secret} 現在の疑い:${p.suspicion}`;
+      const wit = p.witnesses && p.witnesses.length
+        ? ` 夜の目撃（本人のみ知る。公表するかは自分で判断。人狼なら嘘に混ぜてもよい）: ${p.witnesses.slice(-3).join(' / ')}`
+        : '';
+      return `- ${p.name}（${p.age}歳・${p.job}）性格:${p.personality} 口調:${p.speech} 一人称:${p.pronoun} 役職:${ROLE_JP[p.role]} ${secret}${wit} 現在の疑い:${p.suspicion}`;
     })
     .join('\n');
   const system =

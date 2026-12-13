@@ -53,10 +53,13 @@ const people = [
   speed: 2.6, hidden: false, nightAction: null, attackCd: 0, animPhase: Math.random() * 6,
   lanternOn: false, energy: 100, sleeping: false, sneaking: false, alert: 0, noiseCd: 0, lightPlan: null,
   prevPos: null, moveSpeed: 0, wolfForm: false,
+  memory: [], plan: '', reflection: '', stuckPos: null, stuckTimer: 0,
 }));
 const player = people[0];
 
 const NIGHT_LENGTH = 55; // 実測調整: 家間隔約22.5・中心から家30〜35。忍び足では一晩1人程度が限界
+const LUNGE_CD = 2.2;   // 飛びかかりのクールダウン（秒）
+const ATTACK_CD = 14;   // プレイヤー人狼の襲撃クールダウン（秒）
 const state = {
   day: 1, phase: 'card', history: [], playerSaid: '', votes: {},
   nightTimer: 0, guardTarget: null, seerDone: false,
@@ -64,6 +67,7 @@ const state = {
   deathsTonight: [], playerHidden: false,
   lungeCd: 0, startedAt: 0, bellRung: false, bellTimer: 0, chatTarget: null, chatBusy: false,
   aiPaused: false, aiTickTimer: 0, aiBusy: false, aiDecided: false,
+  recordOpen: false, unread: 0,
 };
 
 // ---------- Three.js ----------
@@ -364,7 +368,7 @@ function setLantern(p, on, witnessed = true) {
       if (d < sightRadius(w)) {
         const who = p.isPlayer ? '旅人（あなた）' : p.name;
         const text = `${state.day}日目の夜、${who}が明かりを消して闇に紛れるのを見た`;
-        if (!w.witnesses.includes(text)) w.witnesses.push(text);
+        if (!w.witnesses.includes(text)) { w.witnesses.push(text); remember(w, text, 7); }
       }
     }
     if (p.isPlayer) say('明かり', '明かりを消した。自分の位置は知られにくいが、何も見えない。誰かに見られたかもしれない。');
@@ -401,7 +405,7 @@ function noiseUpdate(dt) {
         if (w.alert <= 0) {
           const who = src.isPlayer ? '旅人（あなた）' : src.name;
           const text = `${state.day}日目の夜、${src.wolfForm ? '狼の姿の' : '人間の姿の'}${who}が${loud ? '走って近づいてくる足音' : '近づいてくる気配'}に気づいて逃げた`;
-          if (!w.witnesses.includes(text)) w.witnesses.push(text);
+          if (!w.witnesses.includes(text)) { w.witnesses.push(text); remember(w, text, 9); }
         }
         const wasCalm = w.alert <= 0;
         w.alert = 6;
@@ -447,6 +451,17 @@ function animatePerson(p, dt, t) {
   }
 }
 
+// ---------- 記憶ストリーム（Generative Agents: 観察を重要度つきで記録し、想起して判断に使う） ----------
+let memorySeq = 0;
+function remember(person, text, importance = 5) {
+  if (!person || person.isPlayer) return;
+  person.memory.push({ seq: memorySeq++, day: state.day, text, importance });
+  if (person.memory.length > 80) person.memory.splice(0, person.memory.length - 80);
+}
+function observeAll(text, importance = 5, except = null) {
+  for (const q of people) if (q.alive && q !== except) remember(q, text, importance);
+}
+
 // ---------- UI ----------
 const $ = (id) => document.getElementById(id);
 function setPhase(t) { $('phase').textContent = t; }
@@ -478,18 +493,65 @@ function log(who, text) {
   body.appendChild(b);
   d.appendChild(body);
   $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight;
+  // 記録を閉じている間は未読バッジで知らせ、重要な出来事はトーストでも出す
+  if (!state.recordOpen) {
+    state.unread++;
+    updateRecordBadge();
+    if (system && who !== '村の掟') toast(who, text);
+  }
 }
+function updateRecordBadge() {
+  const b = $('recordBadge');
+  b.style.display = state.unread > 0 ? 'inline-flex' : 'none';
+  b.textContent = state.unread > 99 ? '99+' : String(state.unread);
+}
+function toast(who, text) {
+  const box = $('toasts');
+  while (box.children.length >= 3) box.firstChild.remove();
+  const t = document.createElement('div');
+  t.className = 'toast';
+  const b = document.createElement('b'); b.textContent = who;
+  t.appendChild(b); t.appendChild(document.createTextNode(text));
+  box.appendChild(t);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 450); }, 4600);
+}
+// 村の記録は開閉式。初期状態は閉じ、入力が必要な場面だけ自動で開く
+function setRecordOpen(on) {
+  state.recordOpen = on;
+  $('chatPanel').classList.toggle('closed', !on);
+  if (on) {
+    state.unread = 0; updateRecordBadge();
+    $('toasts').innerHTML = '';
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+}
+$('recordTab').onclick = () => setRecordOpen(!state.recordOpen);
+$('chatClose').onclick = () => setRecordOpen(false);
 function hud() {
   const alive = people.filter((p) => p.alive).length;
-  const extra = player.role === 'hunter' ? `弾 ${state.ammo}` : state.phase === 'night' && player.role === 'wolf' ? '襲撃は連続可（目撃注意）' : '';
-  const nightExtra = state.phase === 'night'
-    ? `<span class="chip">体力 <b>${Math.round(player.energy)}</b></span><span class="chip">明かり ${player.lanternOn ? '点灯' : '消灯'}${player.sneaking ? '・忍び足' : ''}</span>` : '';
+  const phaseLabel = { card: '役職確認', intro: '夕方', night: '夜', emergency: '緊急議論', morning: '朝', discussion: '議論', vote: '投票', dead: '死亡', end: '決着' }[state.phase] || '';
   $('hud').innerHTML =
-    `<span class="chip"><b>${state.day}日目</b></span>` +
-    `<span class="chip">生存 ${alive}人</span>` +
-    `<span class="chip">役職 <b>${ROLE_JP[player.role]}</b></span>` +
-    (extra ? `<span class="chip">${extra}</span>` : '') + nightExtra;
+    `<div class="hudDay">${state.day}日目<small>${phaseLabel}</small></div>` +
+    `<div class="hudRow"><span class="dot"></span>生存 ${alive}人` +
+    `<span class="roleTag${player.role === 'wolf' ? ' wolf' : ''}">${ROLE_JP[player.role]}</span></div>`;
   refreshGuide();
+}
+// 体力・息・状態チップ（毎フレーム更新。DOM再構築は状態が変わった時だけ）
+let lastChips = '';
+function updateVitals() {
+  $('energyFill').style.width = `${Math.max(0, Math.min(100, player.energy))}%`;
+  $('staminaFill').style.width = `${Math.max(0, Math.min(1, stamina)) * 100}%`;
+  $('staminaRow').style.display = state.phase === 'night' && !state.playerHidden ? 'flex' : 'none';
+  const chips = [];
+  if (state.phase === 'night') {
+    if (player.role === 'wolf') chips.push(player.wolfForm ? '<span class="stateChip wolfOn">狼の姿</span>' : '<span class="stateChip">人間の姿</span>');
+    chips.push(`<span class="stateChip${player.lanternOn ? ' on' : ''}">明かり ${player.lanternOn ? '点灯' : '消灯'}</span>`);
+    if (player.sneaking) chips.push('<span class="stateChip on">忍び足</span>');
+    if (player.sleeping) chips.push('<span class="stateChip on">睡眠中・回復</span>');
+    if (state.bellRung) chips.push('<span class="stateChip wolfOn">鐘・集合中</span>');
+  }
+  const key = chips.join('');
+  if (key !== lastChips) { lastChips = key; $('stateChips').innerHTML = key; }
 }
 
 // フェーズごとに「今やること」1行と、今使えるキーだけを表示する
@@ -545,12 +607,155 @@ function refreshGuide() {
   const key = objective + '|' + hint;
   if (key === lastGuide) return;
   lastGuide = key;
-  $('objective').innerHTML = objective ? '今やること: ' + objective : '';
+  $('objective').innerHTML = objective ? '<span class="objLabel">今やること</span>' + objective : '';
   $('objective').style.display = objective ? 'block' : 'none';
-  $('hint').textContent = hint;
-  $('hint').style.display = hint ? 'block' : 'none';
-  $('staminaWrap').style.display = state.phase === 'night' && !state.playerHidden ? 'block' : 'none';
-  $('staminaWrap').style.bottom = hint ? '58px' : '14px';
+  // 操作ガイドはキーキャップ＋短い言葉のチップ列（今使えるキーだけ）
+  $('hint').innerHTML = hint ? hint.split(' / ').map((seg) => {
+    const m = seg.match(/^(WASD|Shift|ドラッグ|[A-Z])(\s|　)?(.*)$/);
+    return m ? `<span class="hintItem"><kbd>${m[1]}</kbd>${m[3] || ''}</span>` : `<span class="hintItem">${seg}</span>`;
+  }).join('') + '<span class="hintItem"><kbd>M</kbd>村の記録</span>' : '';
+  $('hint').style.display = hint ? 'flex' : 'none';
+  refreshAbilities();
+}
+
+// ---------- 行動スロット（右下。クールダウンは扇形ゲージ＋残り秒数） ----------
+const SLOT_ICON = {
+  lunge: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd97a" stroke-width="2" stroke-linecap="round"><path d="M3 19 L10 12 M7 20 L14 13"/><path d="M13 4 l7 7 M20 4 l-1 6 M20 11 l-6-1" stroke="#ff6a5e"/></svg>',
+  claw: '<svg viewBox="0 0 24 24" fill="none" stroke="#ff6a5e" stroke-width="2.2" stroke-linecap="round"><path d="M6 3 C6 10 5 16 3 21 M12 3 C12 10 11 16 9 21 M18 3 C18 10 17 16 15 21"/></svg>',
+  form: '<svg viewBox="0 0 24 24" fill="#c8c8d4"><path d="M5 21 L8 9 L4 5 L10 7 L12 3 L14 7 L20 5 L16 9 L19 21 Z"/><circle cx="9.5" cy="13" r="1.3" fill="#ff5544"/><circle cx="14.5" cy="13" r="1.3" fill="#ff5544"/></svg>',
+  lantern: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd97a" stroke-width="2" stroke-linecap="round"><path d="M9 3 h6 M10 3 v2 M14 3 v2"/><rect x="7" y="5" width="10" height="13" rx="2"/><circle cx="12" cy="11.5" r="2.6" fill="#ffd97a" stroke="none"/><path d="M8 21 h8"/></svg>',
+  sneak: '<svg viewBox="0 0 24 24" fill="none" stroke="#a8d0e8" stroke-width="2" stroke-linecap="round"><path d="M4 17 q4-1 5-5 l1-4 M13 20 q4-1 5-5 l1-4"/><circle cx="10" cy="5" r="1.6" fill="#a8d0e8" stroke="none"/><circle cx="19" cy="8" r="1.6" fill="#a8d0e8" stroke="none"/></svg>',
+  action: '<svg viewBox="0 0 24 24" fill="none" stroke="#f2ecdc" stroke-width="2" stroke-linecap="round"><path d="M9 11.5 V5 a1.8 1.8 0 0 1 3.6 0 v5 l4.6 1.2 a2 2 0 0 1 1.4 2.4 l-1 5 A3 3 0 0 1 14.6 21 H12 a5 5 0 0 1-4-2.2 L5.4 15 a1.9 1.9 0 0 1 3-2.3 L9 14"/></svg>',
+  talk: '<svg viewBox="0 0 24 24" fill="none" stroke="#8de969" stroke-width="2" stroke-linecap="round"><path d="M4 5 h16 v11 H10 l-5 4 v-4 H4 Z"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd97a" stroke-width="2" stroke-linecap="round"><path d="M12 3 a6 6 0 0 1 6 6 c0 4 1.4 5.6 2.4 6.6 H3.6 C4.6 14.6 6 13 6 9 a6 6 0 0 1 6-6Z"/><circle cx="12" cy="19.4" r="1.9" fill="#ffd97a" stroke="none"/></svg>',
+  gun: '<svg viewBox="0 0 24 24" fill="none" stroke="#e8c87a" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.6" fill="#e8c87a" stroke="none"/><path d="M12 1.5 V6 M12 18 v4.5 M1.5 12 H6 M18 12 h4.5"/></svg>',
+};
+let abilitySlots = [];
+let lastAbilityKey = '';
+function abilityDefs() {
+  const role = player.role;
+  if (!player.alive || state.over) return [];
+  if (state.phase === 'night') {
+    if (state.playerHidden) return [{ id: 'action', key: 'E', label: '外へ出る', icon: 'action' }];
+    const base = [
+      { id: 'action', key: 'E', label: '行動', icon: 'action' },
+      { id: 'lantern', key: 'L', label: '明かり', icon: 'lantern', active: player.lanternOn },
+      { id: 'sneak', key: 'C', label: '忍び足', icon: 'sneak', active: player.sneaking },
+    ];
+    if (role === 'wolf') return [
+      { id: 'lunge', key: 'F', label: '飛びかかる', icon: 'lunge', cd: () => state.lungeCd, cdMax: LUNGE_CD,
+        disabled: !player.wolfForm, note: player.wolfForm ? '' : '狼の姿で' },
+      { id: 'claw', key: '', label: '襲撃', icon: 'claw', cd: () => player.attackCd, cdMax: ATTACK_CD,
+        disabled: !player.wolfForm || state.bellRung, note: state.bellRung ? '鐘の後は不可' : player.wolfForm ? '近づくと襲う' : '狼の姿で' },
+      { id: 'form', key: 'R', label: player.wolfForm ? '人間に戻る' : '狼になる', icon: 'form', active: player.wolfForm },
+      ...base,
+    ];
+    if (role === 'hunter') return [
+      { id: 'gun', key: 'F', label: '撃つ', icon: 'gun', ammo: state.ammo, disabled: state.ammo <= 0, note: state.ammo <= 0 ? '弾切れ' : '' },
+      ...base,
+      { id: 'bell', key: '', label: '緊急の鐘', icon: 'bell', disabled: state.bellRung, note: state.bellRung ? '使用済み' : '中央でE' },
+    ];
+    return [...base,
+      { id: 'bell', key: '', label: '緊急の鐘', icon: 'bell', disabled: state.bellRung, note: state.bellRung ? '使用済み' : '中央でE' },
+      { id: 'talk', key: 'T', label: '話す', icon: 'talk' }];
+  }
+  if (['intro', 'morning'].includes(state.phase)) return [{ id: 'talk', key: 'T', label: '話しかける', icon: 'talk' }];
+  return [];
+}
+function refreshAbilities() {
+  const defs = abilityDefs();
+  const key = defs.map((d) => d.id + d.label + (d.active ? 1 : 0) + (d.disabled ? 1 : 0) + (d.note || '') + (d.ammo ?? '')).join('|');
+  if (key === lastAbilityKey) return;
+  lastAbilityKey = key;
+  const box = $('abilities');
+  box.innerHTML = '';
+  abilitySlots = defs.map((d) => {
+    const el = document.createElement('div');
+    el.className = 'slot' + (d.disabled ? ' disabled' : ' ready') + (d.active ? ' active' : '');
+    el.innerHTML =
+      `<div class="slotBox">` +
+      (d.key ? `<span class="slotKey">${d.key}</span>` : '') +
+      `<div class="slotIcon">${SLOT_ICON[d.icon]}</div>` +
+      `<div class="slotCd"></div><div class="slotCdNum"></div>` +
+      (d.ammo != null ? `<div class="slotAmmo">${'<i></i>'.repeat(d.ammo)}${'<i class="spent"></i>'.repeat(Math.max(0, 2 - d.ammo))}</div>` : '') +
+      `</div><div class="slotLabel">${d.label}</div><div class="slotNote">${d.note || ''}</div>`;
+    box.appendChild(el);
+    return { def: d, el, cdEl: el.querySelector('.slotCd'), numEl: el.querySelector('.slotCdNum'), wasCd: false };
+  });
+}
+// クールダウンの扇形ゲージ＋残り秒数。使えるようになった瞬間に光る
+function updateAbilities() {
+  for (const s of abilitySlots) {
+    if (!s.def.cd) continue;
+    const remain = Math.max(0, s.def.cd());
+    const frac = s.def.cdMax > 0 ? remain / s.def.cdMax : 0;
+    if (remain > 0.03) {
+      s.cdEl.style.display = 'block';
+      s.cdEl.style.background = `conic-gradient(rgba(4,6,12,.78) ${frac * 360}deg, rgba(4,6,12,.18) ${frac * 360}deg)`;
+      s.numEl.style.display = 'flex';
+      s.numEl.textContent = remain >= 10 ? String(Math.ceil(remain)) : remain.toFixed(1);
+      s.el.classList.remove('ready');
+      s.wasCd = true;
+    } else {
+      s.cdEl.style.display = 'none';
+      s.numEl.style.display = 'none';
+      if (!s.def.disabled) s.el.classList.add('ready');
+      if (s.wasCd && !s.def.disabled) {
+        s.wasCd = false;
+        s.el.classList.remove('justReady'); void s.el.offsetWidth; s.el.classList.add('justReady');
+      }
+    }
+  }
+}
+
+// ---------- レーダー（左下・円形。住民は視界範囲内だけ表示し夜の情報非対称を壊さない） ----------
+let minimapTimer = 0;
+function drawMinimap() {
+  const cv = $('minimap'), ctx = cv.getContext('2d');
+  const S = cv.width, C = S / 2, RANGE = 40; // 表示半径（ワールド単位）
+  const scale = C / RANGE;
+  ctx.clearRect(0, 0, S, S);
+  ctx.fillStyle = state.phase === 'night' ? '#0a0f1c' : '#16202e';
+  ctx.fillRect(0, 0, S, S);
+  const px = player.mesh.position.x, pz = player.mesh.position.z;
+  const toMap = (x, z) => [C + (x - px) * scale, C + (z - pz) * scale];
+  // 広場・公民館・家
+  ctx.fillStyle = 'rgba(255,255,255,.07)';
+  let [ax, ay] = toMap(0, 0); ctx.beginPath(); ctx.arc(ax, ay, 13 * scale, 0, 7); ctx.fill();
+  const [hx, hy] = toMap(hallPos.x, hallPos.z);
+  ctx.fillStyle = 'rgba(255,217,122,.5)'; ctx.fillRect(hx - 14, hy - 9, 28, 18);
+  for (const p of people) {
+    const [x, y] = toMap(p.home.x, p.home.z);
+    ctx.fillStyle = p.isPlayer ? '#ffd97a' : 'rgba(242,236,220,.55)';
+    ctx.beginPath(); ctx.arc(x, y, p.isPlayer ? 5 : 4, 0, 7); ctx.fill();
+    if (p.isPlayer) { ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke(); }
+  }
+  // 緊急の鐘（金色の菱形。範囲外なら縁に寄せる）
+  let [bx, by] = toMap(bellPos.x, bellPos.z);
+  const bd = Math.hypot(bx - C, by - C), maxR = C - 14;
+  if (bd > maxR) { bx = C + (bx - C) / bd * maxR; by = C + (by - C) / bd * maxR; }
+  ctx.fillStyle = '#ffd97a';
+  ctx.beginPath(); ctx.moveTo(bx, by - 8); ctx.lineTo(bx + 6, by); ctx.lineTo(bx, by + 8); ctx.lineTo(bx - 6, by); ctx.closePath(); ctx.fill();
+  // 住民（視界範囲内だけ）
+  const sight = sightRadius(player);
+  for (const p of people) {
+    if (p.isPlayer || !p.alive || p.hidden) continue;
+    if (p.mesh.position.distanceTo(player.mesh.position) > sight) continue;
+    const [x, y] = toMap(p.mesh.position.x, p.mesh.position.z);
+    ctx.fillStyle = '#f2ecdc';
+    ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  // 自分（向きの矢印）
+  ctx.save();
+  ctx.translate(C, C); ctx.rotate(-camYaw);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(242,236,220,.8)';
+  ctx.font = 'bold 17px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('N', C, 24);
 }
 
 function controls(html) { $('controls').innerHTML = html; }
@@ -561,7 +766,7 @@ function button(label, fn, disabled = false) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let thinkingTimer = null;
 function showThinking(on) {
-  $('thinking').style.display = on ? 'block' : 'none';
+  $('thinking').style.display = on ? 'flex' : 'none';
   if (on) {
     const t0 = Date.now();
     $('thinkingSub').textContent = 'AI住民が判断している';
@@ -588,9 +793,8 @@ function showRoleCard() {
     (partner ? `<div class="rolePartner">相方の人狼: ${partner.name}</div>` : '') +
     `<div class="roleWin">${ROLE_WIN[player.role]}</div>`;
   $('cardOverlay').style.display = 'flex';
-  $('dialogue').style.visibility = 'hidden';
-  $('hud').style.visibility = 'hidden';
-  $('log').style.visibility = 'hidden';
+  for (const id of ['dialogue', 'hud', 'leftBottom', 'abilities', 'recordTab', 'hint', 'topBar', 'crosshair']) $(id).style.visibility = 'hidden';
+  setRecordOpen(false);
   hud();
   let flipped = false;
   $('cardBtn').textContent = 'カードをめくる';
@@ -604,9 +808,7 @@ function showRoleCard() {
       say('役職カード', `あなたの役職は「${ROLE_JP[player.role]}」。`);
     } else {
       $('cardOverlay').style.display = 'none';
-      $('dialogue').style.visibility = 'visible';
-      $('hud').style.visibility = 'visible';
-      $('log').style.visibility = 'visible';
+      for (const id of ['dialogue', 'hud', 'leftBottom', 'abilities', 'recordTab', 'hint', 'topBar', 'crosshair']) $(id).style.visibility = 'visible';
       intro();
     }
   };
@@ -623,6 +825,8 @@ addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   keys[k] = true;
   if (k === 't') { e.preventDefault(); tryTalkNearby(); }
+  if (k === 'm') { setRecordOpen(!state.recordOpen); }
+  if (k === 'escape' && state.recordOpen && !state.chatTarget) setRecordOpen(false);
   if (k === 'escape' && state.chatTarget) closePrivateChat();
   if (k === 'e') onAction();
   if (k === 'f') onRoleAction();
@@ -671,16 +875,12 @@ function collide(pos) {
 }
 function movePlayer(dt) {
   if (!player.alive || state.over || state.playerHidden || state.chatTarget
-      || !['intro', 'night', 'morning'].includes(state.phase)) {
-    $('stamina').style.width = `${stamina * 100}%`;
-    return;
-  }
+      || !['intro', 'night', 'morning'].includes(state.phase)) return;
   const f = (keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0);
   const r = (keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0);
   const dash = keys['shift'] && !player.sneaking && stamina > 0.02 && (f || r);
   const staminaCap = 0.35 + 0.65 * (player.energy / 100); // 睡眠不足だと息が続かない
   stamina = Math.max(0, Math.min(staminaCap, stamina + (dash ? -dt * 0.3 : dt * 0.22)));
-  $('stamina').style.width = `${stamina * 100}%`;
   if (!f && !r) return;
   const wolfBoost = state.phase === 'night' && player.role === 'wolf' && player.wolfForm ? 1.35 : 1;
   const speed = (player.sneaking ? 1.9 : dash ? 8.8 : 4.7) * (player.sneaking ? 1 : wolfBoost) * (0.82 + 0.18 * (player.energy / 100));
@@ -752,6 +952,7 @@ function kill(p, cause) {
   if (p.mesh.userData.label) p.mesh.userData.label.visible = false;
   setWolfForm(p, false);
   state.history.push(`${state.day}日目: ${p.name}が${cause}。`);
+  observeAll(`${state.day}日目、${p.name}が${cause}`, 9, p);
   if (state.phase === 'night') state.deathsTonight.push(p);
   log('訃報', `${p.name}が${cause}。`);
   hud();
@@ -765,7 +966,7 @@ function recordWitnesses(attacker, victim, what) {
     if (d < radius) {
       const form = attacker.role === 'wolf' ? (attacker.wolfForm ? '狼の姿の' : '人間の姿の') : '';
       const text = `${state.day}日目の夜、${victim.name}の近くで${form}${attacker.isPlayer ? '旅人（あなた）' : attacker.name}らしい影が${what}のを見た`;
-      if (!w.witnesses.includes(text)) w.witnesses.push(text);
+      if (!w.witnesses.includes(text)) { w.witnesses.push(text); remember(w, text, 10); }
     }
   }
   // 悲鳴は村中に響く（場所の手がかりだけ公開情報になる）
@@ -786,6 +987,7 @@ function guardProtects(victim) {
 function setChatInput(on, title) {
   $('chatInputRow').style.display = on ? 'flex' : 'none';
   if (title) $('chatTitle').textContent = title;
+  if (on) setRecordOpen(true); // 議論・緊急議論・個別会話は入力欄が要るので開く
 }
 async function sendChat() {
   const input = $('chatInput');
@@ -830,6 +1032,8 @@ async function sendChat() {
         say(pp.name, st.text); log(pp.name, st.text);
         state.history.push(`${pp.name}: ${st.text}`);
         if (st.vote) state.votes[pp.name] = st.vote;
+        if (st.belief) { pp.reflection = st.belief; remember(pp, `見立て: ${st.belief}`, 7); }
+        observeAll(`${pp.name}の発言: ${st.text}`, 4, pp);
         await sleep(1400);
       }
     }
@@ -909,6 +1113,8 @@ async function discussionRound() {
     state.history.push(`${pp.name}: ${st.text}`);
     if (st.vote) state.votes[pp.name] = st.vote;
     pp.suspicion = st.vote ? `${st.vote}を疑っている` : pp.suspicion;
+    if (st.belief) { pp.reflection = st.belief; remember(pp, `見立て: ${st.belief}`, 7); }
+    observeAll(`${pp.name}の発言: ${st.text}`, 4, pp);
     await sleep(2200);
   }
   state.discussionBusy = false;
@@ -917,7 +1123,7 @@ async function discussionRound() {
 
 function votePhase() {
   state.phase = 'vote'; setPhase(`${state.day}日目・投票`);
-  setChatInput(false, '村の記録'); refreshGuide();
+  setChatInput(false, '村の記録'); setRecordOpen(false); refreshGuide();
   say('公民館', '投票の時間だ。処刑する相手を選べ。');
   controls('');
   for (const p of people.filter((q) => q.alive && !q.isPlayer)) {
@@ -933,6 +1139,7 @@ function resolveVote(playerVote) {
   if (playerVote) tally[playerVote] = (tally[playerVote] || 0) + 1;
   const sorted = Object.entries(tally).sort((a, b) => b[1] - a[1]);
   log('投票結果', sorted.map(([n, c]) => `${n}:${c}票`).join(' / ') || '票なし');
+  observeAll(`${state.day}日目の投票: ${sorted.map(([n, c]) => `${n}に${c}票`).join('、') || '票なし'}`, 8);
   state.history.push(`${state.day}日目の投票: ${sorted.map(([n, c]) => `${n}に${c}票`).join('、') || '票なし'}`);
   controls('');
   if (!sorted.length || (sorted[1] && sorted[0][1] === sorted[1][1])) {
@@ -1035,6 +1242,7 @@ function startNight() {
   say('夜', guide + `（夜明けまで約${NIGHT_LENGTH}秒）`);
   controls(''); // 夜は飛ばせない。時間経過で朝になる
   setChatInput(false, '村の記録');
+  setRecordOpen(false); // 夜は視界を空ける。記録はMキー／タブで開ける
   state.aiPaused = true; state.aiDecided = false; state.aiTickTimer = 12;
   hud(); refreshGuide();
   showThinking(true); $('thinkingText').textContent = '住民たちが今夜の行動を考えている';
@@ -1083,6 +1291,7 @@ function applyAiActions(actions) {
     const p = people.find((q) => q.name === a.name && q.alive && !q.isPlayer);
     if (!p || p.hidden) continue;
     const target = a.target ? people.find((q) => q.name === a.target && q.alive) : null;
+    if (a.plan) { p.plan = a.plan; remember(p, `今夜の計画: ${a.plan}`, 6); }
     // 明かり・歩調・姿は実AIの判断どおりに実行する
     if (a.light === 'on' || a.light === 'off') setLantern(p, a.light === 'on');
     if (['sneak', 'normal', 'dash'].includes(a.pace)) { p.pace = a.pace; p.sneaking = a.pace === 'sneak'; }
@@ -1139,27 +1348,27 @@ function updatePrompt() {
     if (['intro', 'morning'].includes(state.phase)) {
       const nearP = nearestPerson();
       if (nearP && nearP.d <= 4.5) {
-        el.textContent = `${nearP.p.name}　T: 話しかける`;
+        el.innerHTML = `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
         el.style.display = 'block'; return;
       }
     }
     el.style.display = 'none'; return;
   }
   if (state.playerHidden) {
-    el.textContent = player.role === 'seer' && !state.seerDone
-      ? '家に籠っている。占い道具で占う相手を選べ　E: 占わず外へ出る'
-      : `家に籠っている（体力 ${Math.round(player.energy)}）　E: 起きて外へ出る`;
+    el.innerHTML = player.role === 'seer' && !state.seerDone
+      ? '家に籠っている。占い道具で占う相手を選べ　<kbd>E</kbd>占わず外へ出る'
+      : `家に籠っている（体力 ${Math.round(player.energy)}）　<kbd>E</kbd>起きて外へ出る`;
     el.style.display = 'block'; return;
   }
   if (!state.bellRung && player.mesh.position.distanceTo(bellPos) < 4.2) {
-    el.textContent = '緊急の鐘　E: 鐘を鳴らして全員を集める';
+    el.innerHTML = '<b>緊急の鐘</b>　<kbd>E</kbd>鐘を鳴らして全員を集める';
     el.style.display = 'block'; return;
   }
   const near = nearestHouse();
   if (!near || near.d > 6.5) {
     const nearP = nearestPerson();
     if (nearP && nearP.d <= 4.5) {
-      el.textContent = `${nearP.p.name}　T: 話しかける`;
+      el.innerHTML = `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
       el.style.display = 'block'; return;
     }
     el.style.display = 'none'; return;
@@ -1169,7 +1378,7 @@ function updatePrompt() {
   if (near.p.isPlayer) action = player.role === 'seer' && !state.seerDone ? 'E: 家に入って占い道具で占う' : 'E: 家に入って寝る';
   else if (player.role === 'guard') action = `E: ${near.p.name}を見張る`;
   else if (player.role === 'wolf' && near.p.hidden) action = 'E: ドアを破る';
-  el.textContent = `${who}　${action}`;
+  el.innerHTML = `<b>${who}</b>　${action.replace(/^E: /, '<kbd>E</kbd>')}`;
   el.style.display = 'block';
 }
 
@@ -1242,7 +1451,7 @@ function onRoleAction() {
   if (player.role === 'wolf') {
     if (!player.wolfForm) { say('襲撃', '人間の姿では襲えない。Rキーで狼の姿になれ。'); return; }
     if (state.lungeCd > 0) return;
-    state.lungeCd = 2.2;
+    state.lungeCd = LUNGE_CD;
     const fwd = new THREE.Vector3(Math.sin(player.mesh.rotation.y), 0, Math.cos(player.mesh.rotation.y));
     player.mesh.position.addScaledVector(fwd, 4.2);
     collide(player.mesh.position);
@@ -1339,11 +1548,11 @@ function playerWolfUpdate(dt) {
   recordWitnesses(player, victim, '襲いかかる');
   if (guardProtects(victim)) {
     say('襲撃', '護衛に阻まれた！ 離れて仕切り直せ。');
-    player.attackCd = 14;
+    player.attackCd = ATTACK_CD;
   } else {
     kill(victim, '人狼に襲われた');
     say('襲撃', `${victim.name}を襲った。悲鳴が響いた。次の標的を探すか、身を隠せ。`);
-    player.attackCd = 14;
+    player.attackCd = ATTACK_CD;
     const w = checkWin(); if (w) endGame(w);
   }
 }
@@ -1377,6 +1586,24 @@ function nightUpdate(dt) {
   $('nightTimerBar').style.width = `${Math.max(0, state.nightTimer / NIGHT_LENGTH) * 100}%`;
   people.filter((p) => p.alive && p.role === 'wolf' && !p.isPlayer).forEach((w) => wolfAiUpdate(w, dt));
   people.forEach(npcNightTransitions);
+  // 詰まり検知: 移動目標があるのに進めていない住民は、判断層に再計画を要求する
+  if (!state.bellRung && state.aiDecided && !state.aiBusy) {
+    for (const p of people) {
+      if (p.isPlayer || !p.alive || p.hidden || !p.targetPos) { p.stuckTimer = 0; p.stuckPos = null; continue; }
+      if (!p.stuckPos) { p.stuckPos = p.mesh.position.clone(); p.stuckTimer = 0; continue; }
+      p.stuckTimer += dt;
+      if (p.stuckTimer >= 4) {
+        const moved = p.mesh.position.distanceTo(p.stuckPos);
+        const remain = p.mesh.position.distanceTo(p.targetPos);
+        p.stuckPos = p.mesh.position.clone(); p.stuckTimer = 0;
+        if (moved < 0.5 && remain > 2.5) {
+          p.targetPos = null; p.waypoints = [];
+          requestAiTick(`${p.name}が移動の途中で進めなくなった。別の行動を決めること。`);
+          break;
+        }
+      }
+    }
+  }
   playerWolfUpdate(dt);
   if (state.nightTimer <= 0 && !state.over) dawn();
 }
@@ -1442,7 +1669,7 @@ function intro() {
 showRoleCard();
 
 // QA用フック
-window.__WEREWOLF__ = { people, player, state, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }) };
+window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }) };
 
 // ---------- ループ ----------
 const clock = new THREE.Clock();
@@ -1456,6 +1683,10 @@ function animate() {
   if (state.phase === 'night' && !state.over) nightUpdate(dt);
   people.forEach((p) => animatePerson(p, dt, t));
   updatePrompt();
+  updateVitals();
+  updateAbilities();
+  minimapTimer -= dt;
+  if (minimapTimer <= 0) { minimapTimer = 0.12; drawMinimap(); }
   const target = player.mesh.position;
   // 一人称: 目の位置から、明かりの範囲だけが見える
   player.mesh.visible = false;

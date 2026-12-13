@@ -77,6 +77,21 @@ export const STRATEGY = [
 '最終日: 残り人数と人狼数を数え、誰を吊れば勝てるかを盤面で整理してから投票する。',
 ].join('\n');
 
+// 記憶ストリームの想起: 新しさ・重要度・関連度（経緯や相手の名前への言及）で上位を引く
+function memoryLines(state, p) {
+  const mem = p.memory || [];
+  if (!mem.length) return '';
+  const context = (state.history || []).slice(-8).join(' ');
+  const scored = mem.map((m, i) => {
+    const recency = (i + 1) / mem.length;
+    const importance = (m.importance || 5) / 10;
+    let relevance = 0;
+    for (const q of state.people) if (q !== p && m.text.includes(q.name) && context.includes(q.name)) relevance += 0.5;
+    return { m, score: recency * 0.8 + importance * 1.2 + Math.min(1, relevance) };
+  }).sort((a, b) => b.score - a.score).slice(0, 3);
+  return ` 記憶: ${scored.map(({ m }) => m.text).join(' / ')}`;
+}
+
 function castLines(state, aiPeople) {
 return aiPeople
 .map((p) => {
@@ -96,7 +111,9 @@ const wit = p.witnesses && p.witnesses.length
 ? ` 夜の目撃（本人のみ知る。公表するかは自分で判断。人狼なら嘘に混ぜてもよい）: ${p.witnesses.slice(-3).join(' / ')}`
 : '';
 const tired = p.energy!= null && p.energy < 45? ' 昨夜あまり寝ておらず疲れている（発言に眠気・苛立ちが混ざる）': '';
-return `- ${p.name}（${p.age}歳・${p.job}）性格:${p.personality} 口調:${p.speech} 一人称:${p.pronoun} 役職:${ROLE_JP[p.role]} ${secret}${wit}${tired} 現在の疑い:${p.suspicion}`;
+const plan = p.plan ? ` 今夜の計画: ${p.plan}` : '';
+const reflection = p.reflection ? ` 現在の見立て: ${p.reflection}` : '';
+return `- ${p.name}（${p.age}歳・${p.job}）性格:${p.personality} 口調:${p.speech} 一人称:${p.pronoun} 役職:${ROLE_JP[p.role]} ${secret}${wit}${tired} 現在の疑い:${p.suspicion}${reflection}${plan}${memoryLines(state, p)}`;
 })
 .join('\n');
 }
@@ -120,8 +137,9 @@ ${state.playerSaid? `プレイヤー（${state.playerName}）の発言: 「${sta
 ${castLines(state, aiPeople)}
 
 各AI住民が順に1回ずつ発言し、最後に投票先を決める。投票は自分の疑いと発言内容に整合させる（人狼は相方に投票しない）。
+各住民は自分の記憶と現在の見立てを踏まえて発言し、発言の最後に「今の見立て」を更新する（belief）。
 占い師は結果の公表／伏せる判断を定石に沿って行う。人狼は占い騙りをするかどうかも含め、村人のふりをして立ち回る。
-JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前"}]}`;
+JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前","belief":"今の見立てを1文で（誰が怪しいか・盤面の整理）"}]}`;
 const out = await callGemini(SYSTEM_BASE, user);
 if (!Array.isArray(out.statements) ||!out.statements.length) throw new Error('EMPTY');
 return out.statements;
@@ -142,7 +160,7 @@ ${castLines(state, aiPeople)}
 
 プレイヤーの発言に反応するAI住民を2〜3人選び、順に発言させる。全員は発言しない。反応は発言内容に直接答えること（質問には答える、疑われたら反論する、占い結果を聞かれたら公表判断をする等）。
 各発言者は現時点の投票先も示す（人狼は相方に投票しない）。
-JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前"}]}`;
+JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前","belief":"今の見立てを1文で（誰が怪しいか・盤面の整理）"}]}`;
 const out = await callGemini(SYSTEM_BASE, user, 900);
 if (!Array.isArray(out.statements) ||!out.statements.length) throw new Error('EMPTY');
 return out.statements.slice(0, 3);
@@ -169,11 +187,23 @@ return out.text;
 export async function decideNightActions(state, situation = '') {
   const aiPeople = state.people.filter((p) => p.alive && !p.isPlayer);
   const roster = state.people.filter((p) => p.alive).map((p) => p.name).join('、');
+  // 知覚の構造化（ZETA式）: 各住民が実際に知覚できる範囲だけを渡す。見えない相手の位置は渡さない
+  const sightOf = (p) => (p.role === 'wolf' && p.wolfForm ? 30 : p.lanternOn ? 8 : 2.5);
+  const dist = (a, b) => Math.round(a.distanceTo(b));
   const status = aiPeople.map((p) => {
     const area = p.hidden ? '家に籠っている' : p.sleeping ? '寝ている' : '外にいる';
     const alert = p.alert > 0 ? '警戒中（足音・気配に気づいた）' : '平常';
     const form = p.role === 'wolf' ? (p.wolfForm ? '狼の姿' : '人間の姿') : '';
-    return `- ${p.name}: ${area} / ${alert} / 体力${Math.round(p.energy)} / 明かり${p.lanternOn ? '点灯' : '消灯'} ${form} 現在の行動:${p.nightAction || '未定'}`;
+    const seen = state.people
+      .filter((q) => q !== p && q.alive && !q.hidden && q.mesh && p.mesh
+        && q.mesh.position.distanceTo(p.mesh.position) <= sightOf(p))
+      .map((q) => `${q.isPlayer ? '旅人' : q.name}（${dist(p.mesh.position, q.mesh.position)}m${q.role === 'wolf' && q.wolfForm ? '・狼の姿' : ''}）`)
+      .join('、') || 'なし';
+    const places = p.mesh && p.home
+      ? `自宅まで${dist(p.mesh.position, p.home)}m / 中央の鐘まで${Math.round(Math.hypot(p.mesh.position.x, p.mesh.position.z - 1))}m`
+      : '';
+    const cd = p.role === 'wolf' && p.attackCd > 0 ? ` / 襲撃クールダウン残り${Math.ceil(p.attackCd)}秒` : '';
+    return `- ${p.name}: ${area} / ${alert} / 体力${Math.round(p.energy)} / 明かり${p.lanternOn ? '点灯' : '消灯'} ${form} 現在の行動:${p.nightAction || '未定'} / 見えている相手: ${seen} / ${places}${cd}`;
   }).join('\n');
   const user = `霧の村の人狼ゲーム。${state.day}日目の夜。各自が実際に村を歩いて行動している。今この瞬間の判断を決める。
 生存者: ${roster}
@@ -195,11 +225,13 @@ action（行動）:
 - bell: 中央の緊急の鐘へ走って鳴らす（襲撃に気づいた村人等）
 - flee-home: 家へ逃げ帰る
 - wait: その場で様子を見る
+各人は自分の記憶・現在の見立て・今夜の計画を踏まえ、計画を続けるか変えるかも判断する。見えている相手と距離、警戒、クールダウン、自宅と鐘までの距離を踏まえること。見えていない相手の居場所は分からない前提で判断すること。
 あわせて各人について決める:
 - light: on（明かり点灯）/ off（消灯して紛れる）
 - pace: sneak（忍び足、遅いが足音なし）/ normal / dash（走る、速いが足音でバレる）
 - form: 人狼のみ human（人間の姿、明かりを持って紛れる）/ wolf（狼の姿、襲撃と夜視）。人狼以外は null
-JSONのみ返す: {"actions":[{"name":"名前","action":"行動","target":"相手の名前またはnull","light":"onまたはoff","pace":"sneak/normal/dash","form":"human/wolf/null","reason":"短い理由"}]}`;
+- plan: 今夜の意図を1文で（例: 占い師を守りながら中央付近で様子を見る）。次の判断で継続／変更を判断する材料になる
+JSONのみ返す: {"actions":[{"name":"名前","action":"行動","target":"相手の名前またはnull","light":"onまたはoff","pace":"sneak/normal/dash","form":"human/wolf/null","plan":"今夜の意図","reason":"短い理由"}]}`;
   const out = await callGemini(SYSTEM_BASE, user, 1200);
   if (!Array.isArray(out.actions) || !out.actions.length) throw new Error('EMPTY');
   return out.actions;

@@ -6,59 +6,142 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐺</text></svg>">
 <title>人狼の村（仮称）</title>
 <style>
-  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0e18;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;color:#eee}
+  :root{
+    --ink:#f2ecdc; --gold:#ffd97a; --gold-dim:rgba(255,217,122,.55);
+    --panel:rgba(10,13,22,.72); --panel-strong:rgba(10,13,22,.88);
+    --line:rgba(255,255,255,.14); --red:#ff6a5e; --green:#8de969;
+    --font:"Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans JP",sans-serif;
+  }
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0e18;font-family:var(--font);color:var(--ink)}
   #game{position:fixed;inset:0}
   canvas{display:block;cursor:grab}
   canvas:active{cursor:grabbing}
-  #hud{position:fixed;top:10px;left:10px;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none;max-width:44vw;z-index:15}
-  .chip{background:rgba(10,14,24,.66);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:5px 13px;font-size:13px;backdrop-filter:blur(3px)}
-  .chip b{color:#ffd97a}
-  #phase{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:rgba(10,14,24,.72);border:1px solid rgba(255,217,122,.45);color:#ffd97a;border-radius:999px;padding:7px 22px;font-size:16px;letter-spacing:.12em;pointer-events:none;white-space:nowrap}
-  #objective{position:fixed;top:96px;left:50%;transform:translateX(-50%);background:rgba(8,10,18,.78);border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:10px;padding:6px 18px;font-size:15px;pointer-events:none;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis;z-index:20}
-  #objective b{color:#ffd97a}
-  #dialogue{position:fixed;left:14px;bottom:14px;width:min(540px,58vw);background:rgba(8,10,18,.82);border:1px solid rgba(255,255,255,.2);border-radius:14px;padding:11px 16px 12px;box-sizing:border-box;backdrop-filter:blur(4px);z-index:15}
-  #speaker{color:#ffd97a;font-weight:700;font-size:14px;margin-bottom:3px}
-  #line{font-size:16.5px;line-height:1.6;min-height:1.6em}
-  #controls{margin-top:9px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  button{background:#2a3350;color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:8px 16px;font-size:14px;cursor:pointer}
-  button:hover{background:#3a4670}
+  #vignette{position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)}
+  /* 照準点: 中央はこれだけ */
+  #crosshair{position:fixed;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 0 0 1.5px rgba(0,0,0,.55),0 0 8px rgba(0,0,0,.6);pointer-events:none;z-index:12}
+
+  /* 上部中央: フェーズ＋今やること＋夜タイマー */
+  #topBar{position:fixed;top:12px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:20;max-width:min(96vw,calc(100vw - 430px))}
+  #phase{font-size:15px;font-weight:700;letter-spacing:.34em;padding-left:.34em;color:var(--gold);text-shadow:0 2px 10px #000,0 0 22px rgba(0,0,0,.8);white-space:nowrap}
+  #objective{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:4px 12px 12px 4px;padding:6px 16px 6px 13px;font-size:14.5px;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis;backdrop-filter:blur(5px)}
+  #objective .objLabel{color:var(--gold);font-size:11px;font-weight:700;letter-spacing:.18em;margin-right:9px}
+  #objective b{color:var(--gold)}
+  #nightTimer{width:min(380px,64vw);height:4px;background:rgba(255,255,255,.16);border-radius:2px;overflow:hidden;display:none}
+  #nightTimerBar{height:100%;width:100%;background:linear-gradient(90deg,#8aa3cc,var(--gold));border-radius:2px}
+
+  /* 左上: 状態カード */
+  #hud{position:fixed;top:12px;left:12px;z-index:15;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 14px 10px;backdrop-filter:blur(5px);min-width:118px}
+  #hud .hudDay{font-size:17px;font-weight:800;letter-spacing:.08em;line-height:1.15}
+  #hud .hudDay small{font-size:11px;font-weight:600;color:rgba(242,236,220,.65);letter-spacing:.14em;margin-left:7px}
+  #hud .hudRow{display:flex;align-items:center;gap:7px;font-size:12.5px;color:rgba(242,236,220,.88);margin-top:4px}
+  #hud .hudRow b{color:var(--gold)}
+  #hud .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 6px rgba(141,233,105,.8)}
+  #hud .roleTag{margin-left:auto;font-size:11px;font-weight:800;letter-spacing:.12em;color:#14161c;background:var(--gold);border-radius:5px;padding:2px 8px}
+  #hud .roleTag.wolf{background:var(--red);color:#fff}
+
+  /* 左下: レーダー＋体力／スタミナ（GTA式） */
+  #leftBottom{position:fixed;left:14px;bottom:14px;z-index:15;pointer-events:none;display:flex;flex-direction:column;gap:7px}
+  #minimapWrap{width:148px;height:148px;border-radius:50%;overflow:hidden;border:2px solid rgba(255,255,255,.28);box-shadow:0 6px 24px rgba(0,0,0,.55),inset 0 0 0 1px rgba(0,0,0,.6);background:rgba(8,12,20,.82)}
+  #minimap{width:100%;height:100%;display:block}
+  .vitalRow{display:flex;align-items:center;gap:7px;width:148px}
+  .vitalLabel{flex:0 0 30px;font-size:10px;font-weight:700;letter-spacing:.12em;color:rgba(242,236,220,.75);text-shadow:0 1px 4px #000}
+  .vitalBar{flex:1;height:6px;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.22);border-radius:3px;overflow:hidden}
+  .vitalFill{height:100%;border-radius:3px;transition:width .15s linear}
+  #energyFill{background:linear-gradient(90deg,#d9a84e,var(--gold))}
+  #staminaFill{background:linear-gradient(90deg,#4ea85e,var(--green))}
+  #stateChips{display:flex;gap:5px;flex-wrap:wrap;width:172px}
+  .stateChip{font-size:10.5px;font-weight:700;letter-spacing:.06em;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:2.5px 9px;color:rgba(242,236,220,.85)}
+  .stateChip.on{color:#14161c;background:var(--gold);border-color:var(--gold)}
+  .stateChip.wolfOn{color:#fff;background:#8c2b26;border-color:var(--red)}
+
+  /* 右下: 行動スロット＋クールダウン */
+  #abilities{position:fixed;right:14px;bottom:14px;z-index:16;display:flex;gap:8px;align-items:flex-end;pointer-events:none}
+  .slot{position:relative;width:62px;text-align:center}
+  .slotBox{position:relative;width:62px;height:62px;border-radius:14px;background:var(--panel-strong);border:1.5px solid rgba(255,255,255,.3);overflow:hidden;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+  .slot.ready .slotBox{border-color:var(--gold-dim)}
+  .slot.disabled .slotBox{opacity:.55}
+  .slot.active .slotBox{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 0 18px rgba(255,217,122,.35)}
+  .slotIcon{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+  .slotIcon svg{width:30px;height:30px}
+  .slotCd{position:absolute;inset:0;display:none}
+  .slotCdNum{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-size:19px;font-weight:800;color:#fff;text-shadow:0 2px 8px #000}
+  .slotKey{position:absolute;top:4px;left:5px;z-index:2;font-size:10px;font-weight:800;letter-spacing:.05em;background:rgba(255,255,255,.92);color:#14161c;border-radius:4px;padding:1px 5px;box-shadow:0 1px 3px rgba(0,0,0,.5)}
+  .slotAmmo{position:absolute;bottom:4px;left:0;right:0;z-index:2;display:flex;gap:3px;justify-content:center}
+  .slotAmmo i{width:5px;height:11px;border-radius:2px;background:var(--gold)}
+  .slotAmmo i.spent{background:rgba(255,255,255,.22)}
+  .slotLabel{margin-top:4px;font-size:10.5px;font-weight:700;letter-spacing:.08em;color:rgba(242,236,220,.92);text-shadow:0 1px 5px #000;white-space:nowrap}
+  .slotNote{font-size:9.5px;color:rgba(242,236,220,.62);text-shadow:0 1px 4px #000;white-space:nowrap;min-height:12px}
+  @keyframes slotReady{0%{box-shadow:0 0 0 2px var(--gold),0 0 26px rgba(255,217,122,.9)}100%{box-shadow:0 6px 20px rgba(0,0,0,.5)}}
+  .slot.justReady .slotBox{animation:slotReady .7s ease-out}
+
+  /* 操作ガイド: キーキャップのチップ列（下部中央） */
+  #hint{position:fixed;left:186px;bottom:16px;z-index:14;display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-start;pointer-events:none;max-width:min(560px,44vw)}
+  .hintItem{display:flex;align-items:center;gap:5px;font-size:11.5px;color:rgba(242,236,220,.88);text-shadow:0 1px 5px #000;white-space:nowrap}
+  kbd{font-family:var(--font);font-size:10.5px;font-weight:800;background:rgba(255,255,255,.94);color:#14161c;border-radius:5px;padding:2px 7px;box-shadow:0 2px 0 rgba(0,0,0,.45)}
+
+  /* 文脈プロンプト（対象に近づいた時だけ） */
+  #prompt{position:fixed;left:50%;transform:translateX(-50%);bottom:118px;z-index:19;background:var(--panel-strong);border:1px solid var(--gold-dim);border-radius:999px;padding:7px 18px;font-size:14px;pointer-events:none;white-space:nowrap;display:none;box-shadow:0 8px 26px rgba(0,0,0,.55)}
+  #prompt b{color:var(--gold)}
+  #prompt kbd{margin:0 3px}
+
+  /* 会話ウィンドウ: 下部中央寄り、コンパクト */
+  #dialogue{position:fixed;left:186px;bottom:92px;width:min(540px,calc(100vw - 660px));min-width:340px;z-index:15;background:linear-gradient(180deg,rgba(10,13,22,.62),rgba(10,13,22,.88));border:1px solid var(--line);border-bottom:3px solid var(--gold-dim);border-radius:14px;padding:10px 18px 12px;box-sizing:border-box;backdrop-filter:blur(5px)}
+  #speaker{display:inline-block;color:#14161c;background:var(--gold);font-weight:800;font-size:12px;letter-spacing:.1em;border-radius:5px;padding:2px 10px;margin-bottom:6px}
+  #line{font-size:16px;line-height:1.62;min-height:1.62em;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+  #controls{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #controls:empty{display:none}
+  button{font-family:var(--font);background:rgba(42,51,80,.92);color:#fff;border:1px solid rgba(255,255,255,.32);border-radius:999px;padding:8px 18px;font-size:13.5px;font-weight:700;cursor:pointer;transition:background .12s,transform .12s}
+  button:hover{background:#3d4a78}
+  button:active{transform:translateY(1px)}
   button:disabled{opacity:.45;cursor:default}
-  #say{flex:1;min-width:180px;background:#141a2c;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:8px;padding:9px 12px;font-size:14px}
-  #chatPanel{position:fixed;top:140px;right:12px;bottom:14px;width:min(350px,42vw);display:flex;flex-direction:column;background:rgba(24,32,48,.88);border:1px solid rgba(255,255,255,.18);border-radius:16px;overflow:hidden;z-index:18;backdrop-filter:blur(4px)}
-  #chatTitle{padding:9px 14px;font-size:13.5px;font-weight:700;color:#ffd97a;border-bottom:1px solid rgba(255,255,255,.14);background:rgba(8,10,18,.5)}
-  #log{flex:1;overflow-y:auto;padding:10px 10px 6px;display:flex;flex-direction:column;gap:8px}
-  .msg{display:flex;gap:7px;align-items:flex-start;max-width:92%}
-  .msg .avatar{flex:0 0 30px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#10131c}
+  #controls button:first-child{background:#8a6d1f;border-color:var(--gold-dim)}
+  #controls button:first-child:hover{background:#a8862a}
+
+  /* 村の記録: 開閉式パネル（初期は閉じる） */
+  #recordTab{position:fixed;top:12px;right:12px;z-index:22;display:flex;align-items:center;gap:8px;background:var(--panel-strong);border:1px solid var(--line);border-radius:999px;padding:8px 15px;font-size:13px;font-weight:700;letter-spacing:.08em;backdrop-filter:blur(5px)}
+  #recordTab:hover{background:rgba(28,36,58,.92)}
+  #recordBadge{display:none;min-width:19px;height:19px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:800;align-items:center;justify-content:center;padding:0 5px}
+  #chatPanel{position:fixed;top:58px;right:12px;bottom:96px;width:min(348px,42vw);display:flex;flex-direction:column;background:rgba(20,27,42,.92);border:1px solid var(--line);border-radius:16px;overflow:hidden;z-index:21;backdrop-filter:blur(6px);box-shadow:0 18px 50px rgba(0,0,0,.55);transition:transform .28s cubic-bezier(.3,.8,.3,1),opacity .28s}
+  #chatPanel.closed{transform:translateX(calc(100% + 24px));opacity:0;pointer-events:none}
+  #chatHead{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(8,10,18,.55)}
+  #chatTitle{flex:1;font-size:13.5px;font-weight:800;letter-spacing:.1em;color:var(--gold)}
+  #chatClose{background:none;border:none;color:rgba(242,236,220,.8);font-size:17px;padding:2px 8px;border-radius:8px;line-height:1}
+  #chatClose:hover{background:rgba(255,255,255,.12);color:#fff}
+  #log{flex:1;overflow-y:auto;padding:12px 11px 8px;display:flex;flex-direction:column;gap:9px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
+  .msg{display:flex;gap:7px;align-items:flex-start;max-width:93%}
+  .msg .avatar{flex:0 0 30px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#10131c;box-shadow:0 2px 6px rgba(0,0,0,.4)}
   .msg .body{display:flex;flex-direction:column;gap:2px;min-width:0}
-  .msg .who{font-size:11px;color:rgba(255,255,255,.75)}
-  .msg .bubble{background:#fff;color:#14161c;border-radius:4px 14px 14px 14px;padding:7px 11px;font-size:13.5px;line-height:1.5;word-break:break-word}
+  .msg .who{font-size:11px;color:rgba(242,236,220,.72)}
+  .msg .bubble{background:#fff;color:#14161c;border-radius:4px 14px 14px 14px;padding:7px 11px;font-size:13.5px;line-height:1.52;word-break:break-word;box-shadow:0 2px 8px rgba(0,0,0,.3)}
   .msg.mine{align-self:flex-end;flex-direction:row-reverse}
   .msg.mine .who{text-align:right}
-  .msg.mine .bubble{background:#8de969;border-radius:14px 4px 14px 14px}
-  .msg.system{align-self:center;max-width:96%}
-  .msg.system .bubble{background:rgba(255,255,255,.16);color:#ffe9b0;border-radius:999px;font-size:12px;text-align:center}
-  #chatInputRow{display:none;gap:7px;padding:9px;border-top:1px solid rgba(255,255,255,.14);background:rgba(8,10,18,.55)}
-  #chatInput{flex:1;min-width:0;background:#141a2c;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:9px 14px;font-size:14px}
-  #chatSend{border-radius:999px;background:#3a7a3a;border-color:rgba(255,255,255,.3);padding:8px 16px}
-  #staminaWrap{position:fixed;left:14px;bottom:14px;width:150px;height:9px;background:rgba(255,255,255,.15);border-radius:5px;overflow:hidden;display:none;z-index:14}
-  #stamina{height:100%;width:100%;background:#7ad97a;transition:width .1s linear}
-  #hint{position:fixed;left:14px;bottom:216px;font-size:12px;color:rgba(255,255,255,.88);background:rgba(8,10,18,.62);border-radius:8px;padding:5px 10px;pointer-events:none;z-index:14;max-width:56vw}
-  #prompt{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:19;background:rgba(10,14,24,.78);border:1px solid rgba(255,217,122,.55);color:#ffe9b0;border-radius:999px;padding:6px 18px;font-size:14px;pointer-events:none;white-space:nowrap;display:none}
-  #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)}
-  #nightTimer{position:fixed;top:92px;left:50%;transform:translateX(-50%);width:min(420px,70vw);height:6px;background:rgba(255,255,255,.14);border-radius:3px;overflow:hidden;display:none}
-  #nightTimerBar{height:100%;width:100%;background:linear-gradient(90deg,#8aa3cc,#ffd97a)}
-  /* 考え中（API呼び出し中）表示 */
-  #thinking{position:fixed;left:50%;top:34%;transform:translate(-50%,-50%);background:rgba(8,10,18,.85);border:1px solid rgba(255,217,122,.5);border-radius:16px;padding:20px 34px;text-align:center;display:none;z-index:30}
-  #thinking .dots{font-size:26px;letter-spacing:.3em;color:#ffd97a}
-  #thinking .dots span{animation:blink 1.2s infinite}
+  .msg.mine .bubble{background:var(--green);border-radius:14px 4px 14px 14px}
+  .msg.system{align-self:center;max-width:97%}
+  .msg.system .bubble{background:rgba(255,217,122,.14);border:1px solid rgba(255,217,122,.3);color:#ffe9b0;border-radius:12px;font-size:12px;text-align:center;box-shadow:none}
+  #chatInputRow{display:none;gap:7px;padding:10px;border-top:1px solid var(--line);background:rgba(8,10,18,.6)}
+  #chatInput{flex:1;min-width:0;background:#11182a;color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:9px 15px;font-size:14px;font-family:var(--font);outline:none}
+  #chatInput:focus{border-color:var(--gold-dim)}
+  #chatSend{border-radius:999px;background:#3a7a3a;border-color:rgba(255,255,255,.3);padding:8px 17px}
+
+  /* トースト通知（記録を閉じている間の重要イベント） */
+  #toasts{position:fixed;top:58px;right:12px;z-index:20;display:flex;flex-direction:column;gap:7px;align-items:flex-end;pointer-events:none}
+  .toast{background:var(--panel-strong);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:4px 12px 12px 4px;padding:8px 14px;font-size:13px;max-width:min(340px,72vw);box-shadow:0 10px 30px rgba(0,0,0,.5);animation:toastIn .3s cubic-bezier(.3,.9,.3,1)}
+  .toast b{color:var(--gold);margin-right:7px}
+  .toast.out{opacity:0;transform:translateX(14px);transition:opacity .4s,transform .4s}
+  @keyframes toastIn{from{opacity:0;transform:translateX(22px)}to{opacity:1;transform:none}}
+
+  /* 考え中: 中央を塞がない上部の小さな表示 */
+  #thinking{position:fixed;left:50%;top:104px;transform:translateX(-50%);z-index:24;display:none;align-items:center;gap:10px;background:var(--panel-strong);border:1px solid var(--gold-dim);border-radius:999px;padding:8px 20px;font-size:13.5px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  #thinking .dots{display:flex;gap:4px}
+  #thinking .dots span{width:7px;height:7px;border-radius:50%;background:var(--gold);animation:blink 1.2s infinite}
   #thinking .dots span:nth-child(2){animation-delay:.2s}
   #thinking .dots span:nth-child(3){animation-delay:.4s}
   @keyframes blink{0%,80%,100%{opacity:.2}40%{opacity:1}}
-  #thinkingText{margin-top:6px;font-size:15px}
-  #thinkingSub{margin-top:4px;font-size:12px;color:rgba(255,255,255,.65)}
+  #thinkingSub{font-size:11px;color:rgba(242,236,220,.6)}
+
   /* 役職カード */
   #cardOverlay{position:fixed;inset:0;background:radial-gradient(ellipse at center,rgba(20,26,44,.88),rgba(4,6,12,.96));display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:50;gap:22px}
-  #cardTitle{font-size:20px;letter-spacing:.35em;color:#ffd97a;text-shadow:0 2px 12px #000}
+  #cardTitle{font-size:20px;letter-spacing:.35em;color:var(--gold);text-shadow:0 2px 12px #000}
   .deck{position:relative;width:250px;height:360px;perspective:1200px}
   .deck .ghost{position:absolute;inset:0;border-radius:18px;background:linear-gradient(150deg,#232c4a,#141a2e);border:2px solid rgba(255,217,122,.35);transform:rotate(-4deg) translate(-10px,6px)}
   .deck .ghost.g2{transform:rotate(3.5deg) translate(10px,4px)}
@@ -67,7 +150,7 @@
   .cardFace{position:absolute;inset:0;border-radius:18px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.65)}
   .cardBack{background:linear-gradient(150deg,#2a3358,#131a30);border:2px solid rgba(255,217,122,.6);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
   .cardBack .moon{width:86px;height:86px;border-radius:50%;background:radial-gradient(circle at 38% 36%,#fff6d8,#e8d9a0 60%,#c9b678);box-shadow:0 0 44px rgba(255,233,176,.55)}
-  .cardBack .backText{letter-spacing:.5em;font-size:15px;color:#ffd97a;padding-left:.5em}
+  .cardBack .backText{letter-spacing:.5em;font-size:15px;color:var(--gold);padding-left:.5em}
   .cardFront{transform:rotateY(180deg);border:2px solid rgba(255,217,122,.75);display:flex;flex-direction:column;align-items:center;padding:20px 18px 16px;box-sizing:border-box;text-align:center}
   .cardFront .roleIcon{width:118px;height:118px;margin-top:4px}
   .cardFront .roleName{font-size:36px;font-weight:800;letter-spacing:.22em;padding-left:.22em;margin-top:8px;text-shadow:0 3px 14px rgba(0,0,0,.6)}
@@ -78,7 +161,21 @@
   #cardBtn:hover{background:#4a5890}
   .riffle{animation:riffle .16s ease-in-out 7}
   @keyframes riffle{0%,100%{transform:rotate(0deg)}25%{transform:rotate(-2.4deg) translateX(-7px)}75%{transform:rotate(2.4deg) translateX(7px)}}
-  @media (max-width:760px){#dialogue{width:calc(100vw - 28px);bottom:auto;top:104px}#chatPanel{left:12px;right:12px;width:auto;top:auto;height:44vh}#hint{max-width:calc(100vw - 28px)}#objective{font-size:13px}}
+
+  @media (max-width:900px){
+    #dialogue{width:min(480px,calc(100vw - 620px))}
+    #hint{max-width:44vw}
+  }
+  @media (max-width:760px){
+    #dialogue{left:14px;width:calc(100vw - 28px);min-width:0;bottom:210px}
+    #chatPanel{left:12px;right:12px;width:auto;top:auto;height:46vh;bottom:12px}
+    #minimapWrap{width:104px;height:104px}
+    .vitalRow{width:104px}
+    #hint{display:none}
+    #objective{font-size:12.5px}
+    .slot{width:52px}.slotBox{width:52px;height:52px}
+    #hud{min-width:0;padding:7px 11px}
+  }
 </style>
 <script type="importmap">
 {"imports":{"three":"./vendor/three/build/three.module.js"}}
@@ -87,16 +184,31 @@
 <body>
 <div id="game"></div>
 <div id="vignette"></div>
-<div id="phase">村に着いた</div>
-<div id="objective"></div>
-<div id="nightTimer"><div id="nightTimerBar"></div></div>
+<div id="crosshair"></div>
+<div id="topBar">
+  <div id="phase">村に着いた</div>
+  <div id="objective"></div>
+  <div id="nightTimer"><div id="nightTimerBar"></div></div>
+</div>
 <div id="hud"></div>
-<div id="chatPanel"><div id="chatTitle">村の記録</div><div id="log"></div><div id="chatInputRow"><input id="chatInput" placeholder="メッセージを入力"><button id="chatSend">送信</button></div></div>
+<div id="leftBottom">
+  <div id="minimapWrap"><canvas id="minimap" width="296" height="296"></canvas></div>
+  <div class="vitalRow"><span class="vitalLabel">体力</span><div class="vitalBar"><div class="vitalFill" id="energyFill"></div></div></div>
+  <div class="vitalRow" id="staminaRow"><span class="vitalLabel">息</span><div class="vitalBar"><div class="vitalFill" id="staminaFill"></div></div></div>
+  <div id="stateChips"></div>
+</div>
+<div id="abilities"></div>
+<button id="recordTab">村の記録<span id="recordBadge"></span></button>
+<div id="toasts"></div>
+<div id="chatPanel" class="closed">
+  <div id="chatHead"><div id="chatTitle">村の記録</div><button id="chatClose" title="閉じる">✕</button></div>
+  <div id="log"></div>
+  <div id="chatInputRow"><input id="chatInput" placeholder="メッセージを入力"><button id="chatSend">送信</button></div>
+</div>
 <div id="hint"></div>
-<div id="staminaWrap"><div id="stamina"></div></div>
 <div id="prompt"></div>
 <div id="thinking">
-  <div class="dots"><span>●</span><span>●</span><span>●</span></div>
+  <div class="dots"><span></span><span></span><span></span></div>
   <div id="thinkingText">住民たちが考えている</div>
   <div id="thinkingSub"></div>
 </div>

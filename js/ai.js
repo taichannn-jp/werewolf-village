@@ -55,7 +55,8 @@ export async function generateDiscussion(state) {
       const wit = p.witnesses && p.witnesses.length
         ? ` 夜の目撃（本人のみ知る。公表するかは自分で判断。人狼なら嘘に混ぜてもよい）: ${p.witnesses.slice(-3).join(' / ')}`
         : '';
-      return `- ${p.name}（${p.age}歳・${p.job}）性格:${p.personality} 口調:${p.speech} 一人称:${p.pronoun} 役職:${ROLE_JP[p.role]} ${secret}${wit} 現在の疑い:${p.suspicion}`;
+      const tired = p.energy != null && p.energy < 45 ? ' 昨夜あまり寝ておらず疲れている（発言に眠気・苛立ちが混ざる）' : '';
+      return `- ${p.name}（${p.age}歳・${p.job}）性格:${p.personality} 口調:${p.speech} 一人称:${p.pronoun} 役職:${ROLE_JP[p.role]} ${secret}${wit}${tired} 現在の疑い:${p.suspicion}`;
     })
     .join('\n');
   const system =

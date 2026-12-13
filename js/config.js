@@ -9,4 +9,4 @@ const _lists = [
 ];
 export const GEMINI_API_KEYS = _lists.map((parts) => atob(parts.join('')));
 export const GEMINI_API_KEY = GEMINI_API_KEYS[0];
-export const GEMINI_MODEL = 'gemini-2.5-flash-lite';
+export const GEMINI_MODEL = 'gemini-3.5-flash';

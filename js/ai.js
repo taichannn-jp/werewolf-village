@@ -8,7 +8,7 @@ const API_KEYS = (Array.isArray(config.GEMINI_API_KEYS) && config.GEMINI_API_KEY
 const GEMINI_MODEL = config.GEMINI_MODEL;
 let keyIndex = 0;
 
-const MODELS = [GEMINI_MODEL, 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'].filter(Boolean);
+const MODELS = [GEMINI_MODEL, 'gemini-3.5-flash-lite'].filter(Boolean);
 
 async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = []) {
   if (!API_KEYS.length) throw new Error('NO_KEY');
@@ -33,7 +33,7 @@ async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = [
                 temperature: 0.85,
                 maxOutputTokens: maxTokens,
                 responseMimeType: 'application/json',
-                thinkingConfig: { thinkingBudget: 0 },
+                thinkingConfig: /^gemini-3/.test(model) ? { thinkingLevel: 'minimal' } : { thinkingBudget: 0 },
               },
             }),
             signal: ctrl.signal,

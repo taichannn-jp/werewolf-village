@@ -162,6 +162,14 @@
   .riffle{animation:riffle .16s ease-in-out 7}
   @keyframes riffle{0%,100%{transform:rotate(0deg)}25%{transform:rotate(-2.4deg) translateX(-7px)}75%{transform:rotate(2.4deg) translateX(7px)}}
 
+  /* AI接続エラー履歴（コピペして送れる形。キー値は含めない） */
+  #errorPanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:60;width:min(620px,92vw);max-height:78vh;display:none;flex-direction:column;background:rgba(24,12,16,.96);border:1.5px solid var(--red);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.7);overflow:hidden}
+  #errorHead{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid rgba(255,106,94,.35)}
+  #errorHead b{flex:1;color:#ffb0a8;font-size:15px;letter-spacing:.06em}
+  #errorList{overflow-y:auto;padding:12px 16px;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:#f2d8d4}
+  #errorFoot{display:flex;gap:9px;padding:12px 16px;border-top:1px solid rgba(255,106,94,.35)}
+  #errorCopy{background:#8c2b26;border-color:rgba(255,176,168,.6)}
+  #errorTab{position:fixed;top:58px;right:12px;z-index:22;display:none;align-items:center;gap:7px;background:rgba(60,18,20,.92);border:1px solid rgba(255,106,94,.65);border-radius:999px;padding:7px 14px;font-size:12.5px;font-weight:700;color:#ffb0a8}
   @media (max-width:900px){
     #dialogue{width:min(480px,calc(100vw - 620px))}
     #hint{max-width:44vw}
@@ -216,6 +224,17 @@
   <div id="speaker"></div>
   <div id="line"></div>
   <div id="controls"></div>
+</div>
+<button id="errorTab">AI接続エラー<span id="errorCount"></span></button>
+<div id="errorPanel">
+  <div id="errorHead"><b>AI接続エラー履歴</b><span style="font-size:11.5px;color:rgba(242,236,220,.65)">コピーしてそのまま送れる</span></div>
+  <div id="errorList"></div>
+  <div id="errorFoot"><button id="errorCopy">エラー履歴を全部コピー</button><button id="errorClose">閉じる</button></div>
+</div>
+<div id="struggle" style="display:none;position:fixed;left:50%;bottom:170px;transform:translateX(-50%);z-index:40;width:min(440px,88vw);background:rgba(24,10,14,.92);border:1.5px solid var(--red);border-radius:16px;padding:14px 18px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.65)">
+  <div id="struggleTitle" style="font-weight:800;color:#ffb0a8;letter-spacing:.08em">襲われている！</div>
+  <div id="struggleHint" style="font-size:13px;margin:5px 0 9px">スペースキーを連打して振りほどけ</div>
+  <div style="height:12px;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.3);border-radius:6px;overflow:hidden"><div id="struggleBar" style="height:100%;width:0%;background:linear-gradient(90deg,#ff6a5e,#ffd97a)"></div></div>
 </div>
 <div id="cardOverlay" style="display:none">
   <div id="cardTitle">役 職 カ ー ド</div>

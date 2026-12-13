@@ -836,6 +836,8 @@ function toast(who, text) {
 function setRecordOpen(on) {
   state.recordOpen = on;
   $('chatPanel').classList.toggle('closed', !on);
+  // パネルを閉じる時、内部の入力欄にフォーカスが残っていたら外す（移動キー復活）
+  if (!on && $('chatPanel').contains(document.activeElement)) document.activeElement.blur();
   if (on) {
     state.unread = 0; updateRecordBadge();
     $('toasts').innerHTML = '';
@@ -1184,7 +1186,10 @@ function showRoleCard() {
 const keys = {};
 function typingInInput() {
   const a = document.activeElement;
-  return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+  if (!a || (a.tagName !== 'INPUT' && a.tagName !== 'TEXTAREA')) return false;
+  // 非表示の入力欄にフォーカスが残っていても入力中扱いにしない（防御）
+  if (a.offsetParent === null && getComputedStyle(a).position !== 'fixed') return false;
+  return true;
 }
 addEventListener('keydown', (e) => {
   if (typingInInput()) return; // チャット入力中はWASD等の移動・アクションキーを無効化
@@ -1413,6 +1418,9 @@ function setChatInput(on, title) {
   $('chatInputRow').style.display = on ? 'flex' : 'none';
   if (title) $('chatTitle').textContent = title;
   if (on) setRecordOpen(true); // 議論・緊急議論・個別会話は入力欄が要るので開く
+  // 入力欄を隠す時は必ずフォーカスを外す。隠れた入力欄にフォーカスが残ると
+  // typingInInput() が真のままになり、WASD等の全キーが効かなくなる（2026-12-14バグ）
+  if (!on && document.activeElement === $('chatInput')) $('chatInput').blur();
 }
 async function sendChat() {
   const input = $('chatInput');
@@ -1472,6 +1480,11 @@ async function sendChat() {
 $('chatSend').onclick = sendChat;
 $('chatInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendChat(); }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (state.chatTarget) closePrivateChat();
+    else $('chatInput').blur(); // 入力欄から抜けて移動キーに戻る
+  }
   e.stopPropagation();
 });
 

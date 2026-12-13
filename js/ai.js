@@ -8,7 +8,7 @@ const API_KEYS = (Array.isArray(config.GEMINI_API_KEYS) && config.GEMINI_API_KEY
 const GEMINI_MODEL = config.GEMINI_MODEL;
 let keyIndex = 0;
 
-const MODELS = [GEMINI_MODEL, 'gemini-2.5-flash-lite', 'gemini-2.5-flash'].filter(Boolean);
+const MODELS = [GEMINI_MODEL, 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite'].filter(Boolean);
 
 async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = []) {
   if (!API_KEYS.length) throw new Error('NO_KEY');

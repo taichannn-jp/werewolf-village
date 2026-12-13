@@ -1066,13 +1066,13 @@ function dawn() {
 // ---------- 導入 ----------
 function intro() {
   state.phase = 'intro';
-  setPhase('霧の村');
+  setPhase('1日目・夕方');
   hud();
-  say('霧の村', `あなたは旅人。村に人狼が紛れ込んでいる。あなたの役職は「${ROLE_JP[player.role]}」。${ROLE_DESC[player.role]}`);
-  log('村の掟', '昼は公民館で議論し投票で処刑する。夜は役職の行動を自分の足で行う。人狼は夜に何回でも出撃できる。');
+  say('霧の村', `あなたは旅人。村に人狼が紛れ込んでいる。あなたの役職は「${ROLE_JP[player.role]}」。${ROLE_DESC[player.role]} 1日目は処刑投票を行わず、まず夜を迎える。`);
+  log('村の掟', '1日目の夜は処刑なし。夜は役職の行動を自分の足で行い、翌朝に犠牲者を発表してから公民館で議論・投票する。人狼は夜に何回でも出撃できる。');
   controls('');
-  button('公民館へ集まる（議論を始める）', discussionRound);
-  button('村を歩いてみる', () => { say('村', 'WASDで歩ける。準備ができたら議論を始めよう。'); controls(''); button('議論を始める', discussionRound); });
+  button('1日目の夜を迎える', startNight);
+  button('村を歩いてみる', () => { say('村', 'WASDで歩ける。準備ができたら夜を迎えよう。'); controls(''); button('1日目の夜を迎える', startNight); });
 }
 showRoleCard();
 

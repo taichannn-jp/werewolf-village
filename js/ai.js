@@ -66,7 +66,7 @@ export async function generateDiscussion(state) {
   const user = `霧の村の人狼ゲーム。${state.day}日目の昼、公民館で議論している。
 生存者: ${roster}
 これまでの経緯:
-${state.history.slice(-14).join('\n') || '（初日。昨夜、村外れで羊が襲われた）'}
+${state.history.slice(-14).join('\n') || '（1日目の夜が明けた。処刑投票はまだ行われていない）'}
 ${state.playerSaid ? `プレイヤー（${state.playerName}）の発言: 「${state.playerSaid}」\nこれへの反応も含めること。` : ''}
 登場人物（AI住民）:
 ${cast}

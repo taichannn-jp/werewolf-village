@@ -953,13 +953,13 @@ function refreshGuide() {
           + ' / T 近くの人と話す';
       break;
     case 'emergency':
-      objective = '緊急議論中。<b>発言して</b>、終わったら朝を迎える';
+      objective = `緊急議論中（残り<b>${fmtRemain(discussionRemaining() ?? EMERGENCY_TIME_LIMIT)}</b>）。<b>発言して</b>、終わったら朝を迎える`;
       hint = '入力欄に書いて送信（何回でも発言できる）'; break;
     case 'morning':
       objective = '犠牲者を確認して、<b>公民館で議論を始める</b>';
       hint = move + ' / T 近くの人と話す'; break;
     case 'discussion':
-      objective = '議論中。<b>発言して</b>疑いを絞り、決まったら投票へ進む';
+      objective = `議論中（残り<b>${fmtRemain(discussionRemaining() ?? DISCUSSION_TIME_LIMIT)}</b>）。<b>発言して</b>疑いを絞り、決まったら投票へ進む`;
       hint = '入力欄に書いて送信（何回でも発言できる）'; break;
     case 'vote':
       objective = '<b>処刑する相手を選ぶ</b>（棄権もできる）'; break;
@@ -1566,18 +1566,21 @@ async function runDiscussionLoop(phase, contextLabel) {
       while (state.chatBusy && state.phase === phase && state.discussionToken === token) await sleep(600);
       if (state.phase !== phase || state.discussionToken !== token || state.over) return;
       showThinking(true); $('thinkingText').textContent = '住民たちが議論を続けている';
+      state.discussionGenerating = true;
       let statements;
       try {
         statements = await generateDiscussionContinuation({ ...state, people, playerName: 'あなた' }, contextLabel, round);
       } catch (e) {
+        state.discussionGenerating = false;
         showThinking(false);
         recordAiError('議論の継続生成', e);
         say('接続エラー', 'AIに接続できていないため議論の継続を止めた。発言を送れば再試行できる。');
         return;
       }
       showThinking(false);
-      if (state.phase !== phase || state.discussionToken !== token) return;
+      if (state.phase !== phase || state.discussionToken !== token) { state.discussionGenerating = false; return; }
       await applyDiscussionStatements(statements, phase);
+      state.discussionGenerating = false;
       if (state.phase !== phase || state.discussionToken !== token) return;
       const { sorted, text } = voteTallyText();
       const leader = sorted.length ? sorted[0][0] : '';
@@ -1605,8 +1608,59 @@ function stopDiscussionLoop() {
   state.discussionLooping = false;
 }
 
+// 議論の制限時間: 昼の議論180秒、緊急議論90秒（2026-12-14 ユーザー指示）。
+// 残り時間は上部バー＋「今やること」に表示。30秒前に警告。
+// 時間切れで昼は自動で投票へ、緊急は自動で朝へ。発言生成・表示の途中なら終わるまで待つ。
+const DISCUSSION_TIME_LIMIT = 180;
+const EMERGENCY_TIME_LIMIT = 90;
+function discussionRemaining() {
+  if (!state.discussionDeadline) return null;
+  return Math.max(0, Math.ceil((state.discussionDeadline - Date.now()) / 1000));
+}
+function fmtRemain(sec) { return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
+function startDiscussionTimer(phase, seconds) {
+  stopDiscussionTimer();
+  state.discussionDeadline = Date.now() + seconds * 1000;
+  state.discussionTimeLimit = seconds;
+  state.discussionWarned = false;
+  $('nightTimer').style.display = 'block';
+  state.discussionTimerId = setInterval(() => {
+    if (state.phase !== phase) { stopDiscussionTimer(); return; }
+    const remain = discussionRemaining();
+    $('nightTimerBar').style.width = `${Math.max(0, remain / seconds * 100)}%`;
+    refreshGuide();
+    if (remain <= 30 && !state.discussionWarned) {
+      state.discussionWarned = true;
+      say('公民館', `議論の残り時間は30秒。${phase === 'discussion' ? '時間切れで投票に入る。' : '時間切れで朝を迎える。'}`);
+    }
+    if (remain <= 0) {
+      // 発言の生成・表示やプレイヤー発言への反応が途中なら、終わるまで待ってから遷移
+      if (state.chatBusy || state.discussionGenerating || state.discussionBusy) return;
+      stopDiscussionTimer();
+      stopDiscussionLoop();
+      if (phase === 'discussion') {
+        say('公民館', '制限時間だ。投票に入る。');
+        log('議論', '制限時間（180秒）で投票へ移行した。');
+        votePhase();
+      } else {
+        say('緊急議論', '制限時間だ。朝を迎える。');
+        log('緊急議論', '制限時間（90秒）で朝へ移行した。');
+        setChatInput(false, '村の記録');
+        dawn();
+      }
+    }
+  }, 250);
+  refreshGuide();
+}
+function stopDiscussionTimer() {
+  if (state.discussionTimerId) { clearInterval(state.discussionTimerId); state.discussionTimerId = null; }
+  state.discussionDeadline = null;
+  if (state.phase !== 'night') $('nightTimer').style.display = 'none';
+}
+
 async function discussionRound() {
   state.phase = 'discussion'; setPhase(`${state.day}日目・昼の議論`);
+  startDiscussionTimer('discussion', DISCUSSION_TIME_LIMIT);
   gatherAtHall(); hud();
   say('公民館', '住民が公民館前に集まってきた。議論を始める。下の入力欄から何回でも発言できる。');
   setChatInput(true, '公民館の議論');
@@ -1641,6 +1695,7 @@ async function discussionRound() {
 }
 
 function votePhase() {
+  stopDiscussionTimer();
   stopDiscussionLoop();
   state.phase = 'vote'; setPhase(`${state.day}日目・投票`);
   setChatInput(false, '村の記録'); setRecordOpen(false); refreshGuide();
@@ -1741,8 +1796,9 @@ function startEmergencyDiscussion() {
   log('緊急の鐘', '全員が集合し、緊急議論が始まった。');
   setChatInput(true, '緊急議論');
   controls('');
-  button('議論を終えて朝を迎える', () => { if (!state.chatBusy) { stopDiscussionLoop(); setChatInput(false, '村の記録'); dawn(); } });
+  button('議論を終えて朝を迎える', () => { if (!state.chatBusy) { stopDiscussionTimer(); stopDiscussionLoop(); setChatInput(false, '村の記録'); dawn(); } });
   hud(); refreshGuide();
+  startDiscussionTimer('emergency', EMERGENCY_TIME_LIMIT);
   runDiscussionLoop('emergency', '緊急の鐘で全員が中央に集合し、緊急議論をしている');
 }
 function startNight() {

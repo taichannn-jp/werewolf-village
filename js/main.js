@@ -848,9 +848,9 @@ $('recordTab').onclick = () => setRecordOpen(!state.recordOpen);
 $('chatClose').onclick = () => setRecordOpen(false);
 
 // ---------- AI接続エラー履歴（コピペ用。キー値は絶対に含めない） ----------
-const aiErrors = (() => {
-  try { return JSON.parse(localStorage.getItem('werewolf-ai-errors') || '[]'); } catch (e) { return []; }
-})();
+// メモリ内のみ保持し、リロードで消える（2026-12-14 ユーザー指示。古い履歴が残ると混乱するため）
+const aiErrors = [];
+try { localStorage.removeItem('werewolf-ai-errors'); } catch (e) {}
 function recordAiError(kind, err) {
   const entry = {
     time: new Date().toLocaleString('ja-JP', { hour12: false }),
@@ -862,7 +862,6 @@ function recordAiError(kind, err) {
   };
   aiErrors.push(entry);
   if (aiErrors.length > 50) aiErrors.splice(0, aiErrors.length - 50);
-  try { localStorage.setItem('werewolf-ai-errors', JSON.stringify(aiErrors)); } catch (e) {}
   renderAiErrors();
   showAiErrors(true);
   return entry;

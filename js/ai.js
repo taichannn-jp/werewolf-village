@@ -231,6 +231,37 @@ if (!Array.isArray(out.statements) ||!out.statements.length) throw new Error('EM
 return out.statements.slice(0, 3);
 }
 
+// AI同士の議論継続: プレイヤーが黙っていても、直前の発言に応答して議論を進める。
+// 結論（投票先の収束・新たな論点なし）が出たら settled=true を返して止める。
+export async function generateDiscussionContinuation(state, contextLabel, round) {
+const alive = state.people.filter((p) => p.alive);
+const aiPeople = alive.filter((p) => !p.isPlayer);
+const roster = alive.map((p) => p.name).join('、');
+const votes = state.votes ? Object.entries(state.votes).map(([a, b]) => `${a}→${b}`).join('、') : '';
+const user = `霧の村の人狼ゲーム。${state.day}日目、${contextLabel}。議論は継続中（継続ラウンド${round}）。
+生存者: ${roster}
+現在の投票先: ${votes || '未定'}
+これまでの経緯と会話（直近）:
+${state.history.slice(-24).join('\n')}
+登場人物（AI住民）:
+${castLines(state, aiPeople)}
+
+議論を次へ進める。直前の発言に直接応答する形で、まだ言い足りない・反論したい・質問したいAI住民を2〜4人選び、順に発言させる。全員は発言しない。
+- 同じ内容の繰り返しや、全員が同じ結論に寄るだけの発言は禁止。新しい証言・矛盾の指摘・質問・反論・投票先の変更理由のどれかを含むこと。
+- 疑われた者は弁明し、占い師を名乗る者がいれば真偽を詰め、グレーの者には昨夜の行動ルートと家の電気を問い詰める。
+- プレイヤー（${state.playerName}）が発言していたら、それにも応答を含める。プレイヤーが黙っていても議論は止めない。
+- 各発言者は現時点の投票先を示す（人狼は相方に投票しない）。
+- 投票先がほぼ収束し、新しい論点が出尽くして結論に至ったと判断できる場合のみ settled=true にし、summary に結論（誰が最も疑われているか・残る対立点）を1文で書く。まだ割れている・詰めが残るなら settled=false。
+あわせて信頼度の増減（-15〜+15）も出す。
+JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前","belief":"今の見立てを1文で"}],"trust":[{"from":"住民名","to":"相手の名前","delta":数値}],"settled":true/false,"summary":"結論を1文で（settled=falseなら空文字）"}`;
+const out = await callGemini(SYSTEM_BASE, user, 1100);
+if (!Array.isArray(out.statements) || !out.statements.length) throw new Error('EMPTY');
+out.statements.trust = Array.isArray(out.trust) ? out.trust : [];
+out.statements.settled = !!out.settled;
+out.statements.summary = out.summary || '';
+return out.statements;
+}
+
 // 近接個別会話: 相手1人の返答（1発言につき1回呼び出し）
 export async function generatePrivateReply(state, person, playerText) {
 const user = `霧の村の人狼ゲーム。${state.day}日目。プレイヤー（旅人）が${person.name}に近づいて話しかけている。周りに他の住民はいない個別会話。

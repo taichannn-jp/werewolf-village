@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { generateDiscussion, generateReplies, generatePrivateReply, decideNightActions, generateReflections } from './ai.js';
+import { generateDiscussion, generateReplies, generateDiscussionContinuation, generatePrivateReply, decideNightActions, generateReflections } from './ai.js';
 
 // ---------- 住民 ----------
 const CAST = [
@@ -1474,6 +1474,9 @@ async function sendChat() {
   } finally {
     state.chatBusy = false;
     refreshGuide();
+    // 結論後にプレイヤーが発言したら、議論継続を再開する
+    if (!state.discussionLooping && state.phase === 'discussion') runDiscussionLoop('discussion', '公民館で議論している');
+    else if (!state.discussionLooping && state.phase === 'emergency') runDiscussionLoop('emergency', '緊急の鐘で全員が中央に集合し、緊急議論をしている');
   }
 }
 $('chatSend').onclick = sendChat;
@@ -1518,6 +1521,90 @@ function closePrivateChat() {
 }
 
 // ---------- 昼: 議論・投票 ----------
+// 発言列を画面・履歴・投票・信頼度へ反映する（初回・継続・反応で共通）
+async function applyDiscussionStatements(statements, phase) {
+  applyTrustDeltas(statements.trust);
+  for (const st of statements) {
+    if (state.phase !== phase) break;
+    const pp = people.find((q) => q.name === st.name && q.alive);
+    if (!pp) continue;
+    say(pp.name, st.text); log(pp.name, st.text);
+    state.history.push(`${pp.name}: ${st.text}`);
+    if (st.vote) state.votes[pp.name] = st.vote;
+    pp.suspicion = st.vote ? `${st.vote}を疑っている` : pp.suspicion;
+    if (st.belief) { pp.reflection = st.belief; remember(pp, `見立て: ${st.belief}`, 7); }
+    observeAll(`${pp.name}の発言: ${st.text}`, 4, pp);
+    for (const w of people) {
+      if (w === pp || w.isPlayer || !w.alive) continue;
+      if (w.witnesses.some((tx) => people.some((q) => q !== pp && st.text.includes(q.name) && tx.includes(q.name)))) {
+        trustEvent(w, pp, 4, '議論証言が自分の目撃と一致した', 60);
+      }
+    }
+    await sleep(2200);
+  }
+}
+function voteTallyText() {
+  const tally = {};
+  for (const [voter, target] of Object.entries(state.votes || {})) {
+    if (people.find((p) => p.name === voter)?.alive) tally[target] = (tally[target] || 0) + 1;
+  }
+  const sorted = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+  return { sorted, text: sorted.map(([n, c]) => `${n}に${c}票`).join('、') || '票なし' };
+}
+// AI同士の議論継続ループ: プレイヤーが黙っていても結論が出るまで進む。
+// プレイヤー発言（chatBusy）の間は待って割り込みを受け付け、終わったら続ける。
+// 停止条件: AIが結論到達（settled）/ 投票先が過半数で2ラウンド不変 / 最大8ラウンド / フェーズ遷移。
+const DISCUSSION_MAX_ROUNDS = 8;
+async function runDiscussionLoop(phase, contextLabel) {
+  if (state.discussionLooping) return;
+  state.discussionLooping = true;
+  const token = (state.discussionToken = (state.discussionToken || 0) + 1);
+  let lastLeader = '', stableRounds = 0;
+  try {
+    for (let round = 1; round <= DISCUSSION_MAX_ROUNDS; round++) {
+      await sleep(2600); // プレイヤーが割り込む間
+      while (state.chatBusy && state.phase === phase && state.discussionToken === token) await sleep(600);
+      if (state.phase !== phase || state.discussionToken !== token || state.over) return;
+      showThinking(true); $('thinkingText').textContent = '住民たちが議論を続けている';
+      let statements;
+      try {
+        statements = await generateDiscussionContinuation({ ...state, people, playerName: 'あなた' }, contextLabel, round);
+      } catch (e) {
+        showThinking(false);
+        recordAiError('議論の継続生成', e);
+        say('接続エラー', 'AIに接続できていないため議論の継続を止めた。発言を送れば再試行できる。');
+        return;
+      }
+      showThinking(false);
+      if (state.phase !== phase || state.discussionToken !== token) return;
+      await applyDiscussionStatements(statements, phase);
+      if (state.phase !== phase || state.discussionToken !== token) return;
+      const { sorted, text } = voteTallyText();
+      const leader = sorted.length ? sorted[0][0] : '';
+      const aiAlive = people.filter((q) => q.alive && !q.isPlayer).length;
+      if (leader && leader === lastLeader && sorted[0][1] * 2 > aiAlive) stableRounds++;
+      else stableRounds = 0;
+      lastLeader = leader;
+      if (statements.settled || stableRounds >= 2) {
+        say('公民館', `議論は結論に近づいた。現在の票: ${text}。${statements.summary || ''} 発言で覆すこともできるし、このまま投票へ進んでもいい。`);
+        log('議論の結論', `${text}。${statements.summary || ''}`);
+        return;
+      }
+    }
+    if (state.phase === phase) {
+      const { text } = voteTallyText();
+      say('公民館', `議論は長引いた。現在の票: ${text}。発言を続けることも、投票へ進むこともできる。`);
+    }
+  } finally {
+    if (state.discussionToken === token) state.discussionLooping = false;
+    showThinking(false);
+  }
+}
+function stopDiscussionLoop() {
+  state.discussionToken = (state.discussionToken || 0) + 1;
+  state.discussionLooping = false;
+}
+
 async function discussionRound() {
   state.phase = 'discussion'; setPhase(`${state.day}日目・昼の議論`);
   gatherAtHall(); hud();
@@ -1545,31 +1632,16 @@ async function discussionRound() {
   }
   showThinking(false);
   state.votes = {};
-  applyTrustDeltas(statements.trust);
-  for (const st of statements) {
-    if (state.phase !== 'discussion') break;
-    const pp = people.find((q) => q.name === st.name && q.alive);
-    if (!pp) continue;
-    say(pp.name, st.text); log(pp.name, st.text);
-    state.history.push(`${pp.name}: ${st.text}`);
-    if (st.vote) state.votes[pp.name] = st.vote;
-    pp.suspicion = st.vote ? `${st.vote}を疑っている` : pp.suspicion;
-    if (st.belief) { pp.reflection = st.belief; remember(pp, `見立て: ${st.belief}`, 7); }
-    observeAll(`${pp.name}の発言: ${st.text}`, 4, pp);
-    // 証言が自分の目撃と一致したら信頼度が上がる
-    for (const w of people) {
-      if (w === pp || w.isPlayer || !w.alive) continue;
-      if (w.witnesses.some((t) => people.some((q) => q !== pp && st.text.includes(q.name) && t.includes(q.name)))) {
-        trustEvent(w, pp, 4, '議論証言が自分の目撃と一致した', 60);
-      }
-    }
-    await sleep(2200);
-  }
+  await applyDiscussionStatements(statements, 'discussion');
   state.discussionBusy = false;
-  if (state.phase === 'discussion') say('公民館', '発言は自由だ。疑いが固まったら「投票へ進む」を押せ。');
+  if (state.phase === 'discussion') {
+    say('公民館', '議論はこのまま続く。黙って聞いていてもいいし、発言で割り込んでもいい。疑いが固まったら「投票へ進む」を押せ。');
+    runDiscussionLoop('discussion', '公民館で議論している');
+  }
 }
 
 function votePhase() {
+  stopDiscussionLoop();
   state.phase = 'vote'; setPhase(`${state.day}日目・投票`);
   setChatInput(false, '村の記録'); setRecordOpen(false); refreshGuide();
   say('公民館', '投票の時間だ。処刑する相手を選べ。');
@@ -1669,8 +1741,9 @@ function startEmergencyDiscussion() {
   log('緊急の鐘', '全員が集合し、緊急議論が始まった。');
   setChatInput(true, '緊急議論');
   controls('');
-  button('議論を終えて朝を迎える', () => { if (!state.chatBusy) { setChatInput(false, '村の記録'); dawn(); } });
+  button('議論を終えて朝を迎える', () => { if (!state.chatBusy) { stopDiscussionLoop(); setChatInput(false, '村の記録'); dawn(); } });
   hud(); refreshGuide();
+  runDiscussionLoop('emergency', '緊急の鐘で全員が中央に集合し、緊急議論をしている');
 }
 function startNight() {
   state.phase = 'night'; state.nightTimer = NIGHT_LENGTH; state.seerDone = false;

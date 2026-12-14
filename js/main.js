@@ -56,7 +56,7 @@ const people = [
   prevPos: null, moveSpeed: 0, wolfForm: false,
   memory: [], plan: '', reflection: '', stuckPos: null, stuckTimer: 0,
   goal: null, innerThought: '', visualLog: [], captures: [], captureCd: 0, visualTimer: Math.random(),
-  insideHouse: null, houseLight: false, windowBroken: false, doorOpen: false, knockResponse: 'ignore',
+  insideHouse: null, houseLight: false, windowBroken: false, doorOpen: false, doorHp: 5, doorBroken: false, knockResponse: 'ignore',
   pace: 'normal', huntTarget: null, seerTarget: null, seerDoneNight: false, morningReflection: '',
   goalTarget: null, reflexUntil: 0, lastSeenKeys: {}, trust: {}, trustCd: {},
 }));
@@ -64,7 +64,7 @@ const player = people[0];
 for (const p of people) for (const q of people) if (p !== q) p.trust[q.name] = 50;
 
 const NIGHT_LENGTH = 40; // ユーザー仕様（2026-12-14）: 夜は40秒
-const LUNGE_CD = 2.2;   // 飛びかかりのクールダウン（秒）
+const LUNGE_CD = 0.9;   // 引っ掻きのクールダウン（秒）
 const ATTACK_CD = 14;   // プレイヤー人狼の襲撃クールダウン（秒）
 const state = {
   day: 1, phase: 'card', history: [], playerSaid: '', votes: {},
@@ -239,7 +239,7 @@ people.forEach((p, i) => {
   const x = Math.sin(ang) * r, z = Math.cos(ang) * r;
   p.home = new THREE.Vector3(x, 0, z);
   p.houseV = new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang)); // 中央向き
-  p.houseU = new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang));
+  p.houseU = new THREE.Vector3(-Math.cos(ang), 0, Math.sin(ang)); // 家グループのローカル+Xと一致させる（鏡像だとベッド・占い机・窓の判定が左右逆になる）
   const ry = Math.atan2(p.houseV.x, p.houseV.z);
   const g = new THREE.Group();
   g.position.copy(p.home); g.rotation.y = ry; scene.add(g);
@@ -293,9 +293,6 @@ people.forEach((p, i) => {
   const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16),
     new THREE.MeshStandardMaterial({ color: 0x8a6ae8, emissive: 0x4a2a9a, emissiveIntensity: 0.7, roughness: 0.25 }));
   orb.position.set(1.5, 1.08, -1.7); g.add(orb);
-  // 間仕切り壁: 寝室（ベッド側）と居室（占い机側）を区切る。ドア側（b>0.3）は開口
-  addBox(0.16, 3.6, 2.6, wallMat, 0, 1.8, -1.0);
-  addBox(0.2, 0.18, 2.6, innerMat, 0, 3.55, -1.0, false);
   const sw = addBox(0.22, 0.3, 0.08, new THREE.MeshStandardMaterial({ color: 0xf2ecdc, roughness: 0.6 }), 0.85, 1.5, 2.12, false);
   p.bedLocal = { a: -1.9, b: -1.0 };
   p.tableLocal = { a: 1.5, b: -1.7 };
@@ -1029,7 +1026,7 @@ function refreshGuide() {
       }[role];
       hint = player.sleeping ? 'E 起きる'
         : move + ' / Shift 走る（足音） / C 忍び足 / L 明かり / E 行動'
-          + (role === 'wolf' ? ' / R 姿を変える' + (player.wolfForm ? ' / F 飛びかかる' : '') : '')
+          + (role === 'wolf' ? ' / R 姿を変える' + (player.wolfForm ? ' / F 引っ掻く' : '') : '')
           + (role === 'hunter' ? ' / F 撃つ' : '')
           + ' / T 近くの人と話す';
       break;
@@ -1092,7 +1089,7 @@ function abilityDefs() {
       { id: 'sneak', key: 'C', label: '忍び足', icon: 'sneak', active: player.sneaking },
     ];
     if (role === 'wolf') return [
-      { id: 'lunge', key: 'F', label: '飛びかかって襲う', icon: 'lunge', cd: () => state.lungeCd, cdMax: LUNGE_CD,
+      { id: 'lunge', key: 'F', label: '引っ掻いて襲う', icon: 'claw', cd: () => state.lungeCd, cdMax: LUNGE_CD,
         disabled: !player.wolfForm, note: player.wolfForm ? '' : '狼の姿で' },
       { id: 'claw', key: '', label: '襲撃', icon: 'claw', cd: () => player.attackCd, cdMax: ATTACK_CD,
         disabled: !player.wolfForm || state.bellRung, note: state.bellRung ? '鐘の後は不可' : player.wolfForm ? '近づくと襲う' : '狼の姿で' },
@@ -1326,18 +1323,18 @@ function segCross(p0, p1, q0, q1) {
 function wallBlocked(prev, pos) {
   for (const owner of people) {
     const l0 = houseLocal(owner, prev), l1 = houseLocal(owner, pos);
-    if (Math.max(Math.abs(l0.a), Math.abs(l1.a)) > 3.4 || Math.max(Math.abs(l0.b), Math.abs(l1.b)) > 3.0) continue;
+    // 家の矩形を横切る線分だけ判定する（片端が遠いだけで除外すると壁をすり抜ける）
+    if ((l0.a > 3.4 && l1.a > 3.4) || (l0.a < -3.4 && l1.a < -3.4) || (l0.b > 3.0 && l1.b > 3.0) || (l0.b < -3.0 && l1.b < -3.0)) continue;
     const walls = [
       // [a0,b0,a1,b1, 通れる条件]
       [-2.7, -2.3, 2.7, -2.3, false],
       [-2.7, 2.3, -0.55, 2.3, false],
       [0.55, 2.3, 2.7, 2.3, false],
-      [-0.55, 2.3, 0.55, 2.3, owner.doorOpen],
+      [-0.55, 2.3, 0.55, 2.3, owner.doorOpen || owner.doorBroken],
       [-2.7, -2.3, -2.7, 2.3, false],
       [2.7, -2.3, 2.7, -0.55, false],
       [2.7, 0.55, 2.7, 2.3, false],
       [2.7, -0.55, 2.7, 0.55, owner.windowBroken],
-      [0, -2.3, 0, 0.3, false], // 間仕切り壁（寝室と居室の区切り。b>0.3が開口）
     ];
     for (const [a0, b0, a1, b1, passable] of walls) {
       if (passable) continue;
@@ -2121,7 +2118,7 @@ function playerContext() {
     };
     if (inside === player && player.role === 'seer' && !state.seerDone)
       add({ id: 'divine', label: '占い道具で占う相手を選ぶ', owner: inside }, inside.tableLocal.a, inside.tableLocal.b, 1.0, 3.2);
-    add({ id: 'sleep', label: 'ベッドで寝る（体力回復）', owner: inside }, inside.bedLocal.a, inside.bedLocal.b, 0.8, 2.6);
+    add({ id: 'sleep', label: 'ベッドで寝る（体力回復）', owner: inside }, inside.bedLocal.a, inside.bedLocal.b, 0.8, 3.0);
     add({ id: 'light', label: `電気を${inside.houseLight ? '消す' : 'つける'}（窓明かりで外から見える）`, owner: inside }, inside.switchLocal.a, inside.switchLocal.b, 1.4, 3.2);
     add({ id: 'exit', label: 'ドアを開けて外へ出る', owner: inside }, 0, 2.3, 1.4, 6);
     if (inside.windowBroken)
@@ -2278,23 +2275,27 @@ function onRoleAction() {
   if (player.role === 'wolf') {
     if (!player.wolfForm) { say('襲撃', '人間の姿では襲えない。Rキーで狼の姿になれ。'); return; }
     if (state.lungeCd > 0) return;
-    if (state.struggle) { strugglePress(); return; }
     state.lungeCd = LUNGE_CD;
-    const fwd = new THREE.Vector3(Math.sin(player.mesh.rotation.y), 0, Math.cos(player.mesh.rotation.y));
-    const prev = player.mesh.position.clone();
-    player.mesh.position.addScaledVector(fwd, 4.2);
-    collide(player.mesh.position, prev);
-    updateInside(player);
+    // 引っ掻き: その場で爪を振るだけ。飛びかかる移動は無い
+    sound.playAttack('frontal', player.mesh.position);
     const victim = people.filter((q) => q.alive && !q.isPlayer && q.role !== 'wolf')
       .map((q) => ({ q, d: q.mesh.position.distanceTo(player.mesh.position) }))
       .filter(({ q, d }) => d < 2.1 && q.insideHouse === player.insideHouse)
       .sort((a, b) => a.d - b.d)[0];
-    if (victim && !state.bellRung) {
-      resolveAttack(player, victim.q, 'lunge');
-    } else {
-      say('襲撃', '飛びかかったが、当たらなかった。');
-      soundEvent(player.mesh.position, '何かが跳ぶ音', 14);
+    if (victim && !state.bellRung && player.attackCd <= 0) {
+      resolveAttack(player, victim.q, player.sneaking && isBehind(player, victim.q) ? 'silent' : 'frontal');
+      return;
     }
+    // 家の外でドアに爪を立てれば、頑張れば壊せる（5回・毎回大きな音）
+    if (!player.insideHouse) {
+      const near = nearestHouse();
+      if (near && near.p !== player && !near.p.doorBroken
+          && player.mesh.position.distanceTo(doorFront(near.p, 2.3)) < 1.7) {
+        clawHouseDoor(player, near.p);
+        return;
+      }
+    }
+    say('襲撃', '爪を振ったが、届かなかった。');
     return;
   }
   // 村人側の対抗手段は鐘・逃走・籠る。Fキーのアクションは無い
@@ -2322,7 +2323,33 @@ function shoot() {
 }
 
 
-// ---------- 襲撃判定: 背後無音確殺／正面・飛びかかりは叫び＋抵抗連打 ----------
+// 家は身を守る壁。ただし人狼が何度も爪を立てればドアは壊れる（毎回音が響き、中の者に伝わる）
+function clawHouseDoor(attacker, owner) {
+  if (owner.doorBroken) return;
+  owner.doorHp = Math.max(0, (owner.doorHp ?? 5) - 1);
+  sound.playAttack('frontal', doorFront(owner, 2.3));
+  soundEvent(doorFront(owner, 2.3), 'ドアを引っ掻く音', 40);
+  const occ = people.find((q) => q.alive && q.insideHouse === owner);
+  if (occ && !occ.isPlayer) {
+    occ.sleeping = false;
+    remember(occ, `${state.day}日目の夜、ドアを引っ掻く音がした（残り${owner.doorHp}回で壊れそう）`, 9);
+    requestAiTick('ドアを引っ掻かれている。中の者はどうするか決めること。');
+  }
+  if (owner.doorHp <= 0) {
+    owner.doorBroken = true;
+    setDoorOpen(owner, true);
+    if (owner.doorPivot) owner.doorPivot.rotation.z = 0.5; // 壊れて傾いたドア
+    soundEvent(doorFront(owner, 2.3), 'ドアが壊れる音', 60);
+    state.history.push(`${state.day}日目の夜: ${owner.name}の家のドアが壊された`);
+    if (attacker.isPlayer) say('襲撃', `${owner.name}の家のドアを壊した。中へ入れる。`);
+    if (owner.isPlayer) say('襲撃', 'ドアが壊された！');
+  } else if (attacker.isPlayer) {
+    say('襲撃', `${owner.name}の家のドアを引っ掻いた。あと${owner.doorHp}回で壊れそうだ。音は響いている。`);
+  } else if (owner.isPlayer) {
+    say('襲撃', `ドアを引っ掻く音がする。あと${owner.doorHp}回で壊れそうだ。`);
+  }
+}
+// ---------- 襲撃判定: 一撃で倒す（背後は無音、正面は叫びが上がる） ----------
 function isBehind(attacker, victim) {
   const vf = new THREE.Vector3(Math.sin(victim.mesh.rotation.y), 0, Math.cos(victim.mesh.rotation.y));
   const to = attacker.mesh.position.clone().sub(victim.mesh.position).setY(0).normalize();
@@ -2339,7 +2366,7 @@ function scream(victim) {
   requestAiTick('悲鳴が上がった。各自の次の目標を決めること。');
 }
 function resolveAttack(attacker, victim, mode) {
-  // mode: 'silent'（背後無音確殺）/ 'frontal'（正面）/ 'lunge'（飛びかかり命中）
+  // mode: 'silent'（背後・無音）/ 'frontal'（正面・叫びあり）。どちらも一撃
   if (!victim.alive || state.struggle || state.bellRung) return false;
   if (guardProtects(victim)) {
     say('夜', '護衛が襲撃を防いだ！ 人狼は闇に消えた。');
@@ -2368,22 +2395,18 @@ function resolveAttack(attacker, victim, mode) {
     const w = checkWin(); if (w) endGame(w);
     return true;
   }
-  // 不完全な襲撃: 叫び＋抵抗連打
-  sound.playAttack(mode, attacker.mesh.position);
-  state.struggle = {
-    attacker, victim, mode,
-    progress: 0,
-    needed: victim.isPlayer ? 9 : 7,          // 連打回数（実機調整前提の初期値）
-    timer: victim.isPlayer ? 4.2 : 3.4,       // 制限時間
-    aiProgress: 0,
-  };
+  // 正面からでも一撃。ただし叫びが上がり、目撃と追跡の材料になる
+  sound.playAttack('frontal', attacker.mesh.position);
+  state.struggle = { attacker, victim, mode }; // scream() の目撃記録用に一時的に置く
   scream(victim);
-  say('襲撃', victim.isPlayer
-    ? '人狼に捕まった！ スペースキーを連打して振りほどけ！'
-    : attacker.isPlayer
-      ? `${victim.name}に飛びかかって襲った。叫ばれた。Fキーを連打して仕留めろ。抵抗されれば逃げられる。`
-      : `${victim.name}の悲鳴が響いた！`);
-  updateStruggleUi();
+  state.struggle = null;
+  kill(victim, '人狼に襲われた');
+  if (attacker.isPlayer) say('襲撃', `${victim.name}を引っ掻いて倒した。叫ばれた。`);
+  if (victim.isPlayer) say('襲撃', '人狼に引っ掻かれた……。');
+  attacker.attackCd = attacker.isPlayer ? ATTACK_CD : 18;
+  if (!attacker.isPlayer) attacker.huntTarget = null;
+  const w = checkWin(); if (w) endGame(w);
+  requestAiTick('襲撃が成功した。各自の次の目標を決めること。');
   return true;
 }
 function updateStruggleUi() {
@@ -2932,6 +2955,7 @@ function dawn() {
     setHouseLight(p, true, true);
     // 割れた窓は昼の間に直される（証拠は朝の議論で使うため、振り返り後に直す想定でここで修復）
     if (p.windowBroken) setWindowBroken(p, false);
+    p.doorHp = 5; if (p.doorBroken) { p.doorBroken = false; if (p.doorPivot) p.doorPivot.rotation.z = 0; setDoorOpen(p, false, true); }
   });
   setBellRopeCut(false);
   state.struggle = null; updateStruggleUi();
@@ -3298,7 +3322,7 @@ showMenu();
 // QA用フック
 window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }),
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
-  knockDoor, breakWindow, cutBellRope, resolveAttack, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
+  knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
   sound, openSettings,
   setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer };

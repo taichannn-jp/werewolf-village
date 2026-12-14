@@ -10,6 +10,29 @@ let keyIndex = 0;
 
 const MODELS = [GEMINI_MODEL, 'gemini-3.5-flash-lite'].filter(Boolean);
 
+
+// モデル出力のJSONを頑健に読む: 最初の完全なオブジェクトだけを切り出し、
+// 末尾カンマ・引用符なしキー等の軽微な崩れを修復してから読む（2026-12-14 実エラー2件への対策）
+function parseAiJson(text) {
+  const start = text.indexOf('{');
+  if (start < 0) throw new Error('NO_JSON');
+  let depth = 0, inStr = false, esc = false, end = -1;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}') { depth--; if (depth === 0) { end = i; break; } }
+  }
+  let s = end >= 0 ? text.slice(start, end + 1) : text.slice(start);
+  try { return JSON.parse(s); } catch (e) {}
+  const repaired = s
+    .replace(/,\s*([}\]])/g, '$1')
+    .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":')
+    .replace(/'([^'\\]*)'(?=\s*[: ,}\]])/g, '"$1"');
+  return JSON.parse(repaired);
+}
+
 async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = []) {
   if (!API_KEYS.length) throw new Error('NO_KEY');
   let lastErr = null;
@@ -48,10 +71,9 @@ async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = [
         }
         const data = await res.json();
         const text = data?.candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('') || '';
-        const m = text.match(/\{[\s\S]*\}/);
-        if (!m) throw new Error('NO_JSON');
+        const parsed = parseAiJson(text);
         keyIndex = (keyIndex + ki) % API_KEYS.length;
-        return JSON.parse(m[0]);
+        return parsed;
       } catch (e) {
         if (!e.code) { e.code = e.name === 'AbortError' ? 'TIMEOUT' : (e.message || 'FETCH_FAILED'); }
         e.model = e.model || model;

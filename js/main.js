@@ -1499,8 +1499,8 @@ function nearestPerson() {
 function tryTalkNearby() {
   if (state.chatTarget || state.over || !player.alive) return;
   if (!['intro', 'morning', 'night'].includes(state.phase) || state.playerHidden) return;
-  const near = nearestPerson();
-  if (!near || near.d > 4.5) { say('会話', '近くに話せる人がいない。人に近づいてTキーで話しかけられる。'); return; }
+  const near = aimedPerson();
+  if (!near) { say('会話', '照準に話せる人がいない。相手に照準を合わせてTキーで話しかけられる。'); return; }
   state.chatTarget = near.p;
   for (const k in keys) keys[k] = false;
   setChatInput(true, `${near.p.name}と会話中`);
@@ -1958,6 +1958,27 @@ function applyAiActions(actions) {
   }
 }
 
+
+// 照準判定: カメラ中心（照準）が対象を捉えているか。近づくだけでは反応しない（2026-12-14 ユーザー指示）
+function aimScore(worldPos, maxDist) {
+  const eye = player.mesh.position.clone(); eye.y += 2.08;
+  const to = worldPos.clone().sub(eye);
+  const dist = to.length();
+  if (dist > maxDist || dist < 0.01) return null;
+  const fwd = new THREE.Vector3(-Math.sin(camYaw) * Math.cos(camPitch), -Math.sin(camPitch), -Math.cos(camYaw) * Math.cos(camPitch));
+  const cos = to.normalize().dot(fwd);
+  return cos > 0.90 ? cos : null; // 約25度以内
+}
+function aimedPerson() {
+  let best = null;
+  for (const q of people) {
+    if (!q.alive || q.isPlayer || q.insideHouse !== player.insideHouse) continue;
+    const pos = q.mesh.position.clone(); pos.y += 1.5;
+    const s = aimScore(pos, 7);
+    if (s != null && (!best || s > best.s)) best = { p: q, s, d: q.mesh.position.distanceTo(player.mesh.position) };
+  }
+  return best;
+}
 function nearestHouse() {
   return people.filter((p) => p.alive)
     .map((p) => ({ p, d: player.mesh.position.distanceTo(p.home) }))
@@ -1969,17 +1990,24 @@ function playerContext() {
   if (player.sleeping) return { id: 'wake', label: '起きる' };
   const inside = player.insideHouse;
   if (inside) {
-    const l = houseLocal(inside, player.mesh.position);
-    const near = (pt, r) => Math.hypot(l.a - pt.a, l.b - pt.b) < r;
-    if (inside === player && player.role === 'seer' && !state.seerDone && near(inside.tableLocal, 2.0))
-      return { id: 'divine', label: '占い道具で占う相手を選ぶ', owner: inside };
-    if (near(inside.bedLocal, 2.0)) return { id: 'sleep', label: 'ベッドで寝る（体力回復）', owner: inside };
-    if (near(inside.switchLocal, 1.9)) return { id: 'light', label: `電気を${inside.houseLight ? '消す' : 'つける'}（窓明かりで外から見える）`, owner: inside };
-    if (Math.abs(l.b - 2.3) < 1.6 && Math.abs(l.a) < 1.4) return { id: 'exit', label: 'ドアを開けて外へ出る', owner: inside };
-    if (Math.abs(l.a - 2.7) < 1.4 && Math.abs(l.b) < 1.2 && inside.windowBroken) return { id: 'exit-window', label: '割れた窓から外へ出る', owner: inside };
-    return { id: 'inside', label: `${inside.isPlayer ? '自分の家' : inside.name + 'の家'}の中。ベッド・電気・ドアに近づくと行動できる`, owner: inside };
+    // 照準を合わせた対象だけが候補になる。複数捉えたら照準に最も近いもの
+    const cands = [];
+    const add = (ctx, a, b, y, maxDist) => {
+      const s = aimScore(houseWorld(inside, a, b, y), maxDist);
+      if (s != null) cands.push({ ctx, s });
+    };
+    if (inside === player && player.role === 'seer' && !state.seerDone)
+      add({ id: 'divine', label: '占い道具で占う相手を選ぶ', owner: inside }, inside.tableLocal.a, inside.tableLocal.b, 1.0, 5);
+    add({ id: 'sleep', label: 'ベッドで寝る（体力回復）', owner: inside }, inside.bedLocal.a, inside.bedLocal.b, 0.8, 5);
+    add({ id: 'light', label: `電気を${inside.houseLight ? '消す' : 'つける'}（窓明かりで外から見える）`, owner: inside }, inside.switchLocal.a, inside.switchLocal.b, 1.4, 5);
+    add({ id: 'exit', label: 'ドアを開けて外へ出る', owner: inside }, 0, 2.3, 1.4, 6);
+    if (inside.windowBroken)
+      add({ id: 'exit-window', label: '割れた窓から外へ出る', owner: inside }, 2.7, 0, 1.4, 6);
+    cands.sort((x, y) => y.s - x.s);
+    if (cands.length) return cands[0].ctx;
+    return { id: 'inside', label: `${inside.isPlayer ? '自分の家' : inside.name + 'の家'}の中。ベッド・電気・ドア・占い道具に照準を合わせると行動できる`, owner: inside };
   }
-  if (!state.bellRung && player.mesh.position.distanceTo(bellPos) < 4.2) {
+  if (!state.bellRung && aimScore(bellPos.clone().setY(2.2), 7) != null) {
     if (state.bellRopeCut) return { id: 'bell-cut-seen', label: '鐘の縄が切れている。鳴らせない' };
     if (player.role === 'wolf') return { id: 'cut-bell', label: '鐘の縄を切る（鳴らせなくする）' };
     return { id: 'bell', label: '鐘を鳴らして全員を集める' };
@@ -1988,8 +2016,8 @@ function playerContext() {
   if (near && near.d < 7.5) {
     const owner = near.p;
     const l = houseLocal(owner, player.mesh.position);
-    const nearDoor = Math.abs(l.b - 2.3) < 2.0 && Math.abs(l.a) < 1.8;
-    const nearWindow = Math.abs(l.a - 2.7) < 2.0 && Math.abs(l.b) < 1.6;
+    const nearDoor = aimScore(houseWorld(owner, 0, 2.3, 1.4), 7) != null;
+    const nearWindow = aimScore(houseWorld(owner, 2.7, 0, 1.4), 7) != null;
     if (nearWindow && player.role === 'wolf' && player.wolfForm && !owner.windowBroken)
       return { id: 'break-window', label: `${owner.name}の家の窓を割って侵入する（大きな音）`, owner };
     if (nearWindow && owner.windowBroken)
@@ -2007,8 +2035,8 @@ function updatePrompt() {
   if (!player.alive || state.over || state.chatTarget) { el.style.display = 'none'; return; }
   if (state.phase !== 'night') {
     if (['intro', 'morning'].includes(state.phase)) {
-      const nearP = nearestPerson();
-      if (nearP && nearP.d <= 4.5) {
+      const nearP = aimedPerson();
+      if (nearP) {
         el.innerHTML = `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
         el.style.display = 'block'; return;
       }
@@ -2022,8 +2050,8 @@ function updatePrompt() {
       : `<kbd>E</kbd>${ctx.label}`;
     el.style.display = 'block'; return;
   }
-  const nearP = nearestPerson();
-  if (nearP && nearP.d <= 4.5 && !nearP.p.insideHouse) {
+  const nearP = aimedPerson();
+  if (nearP && !nearP.p.insideHouse) {
     el.innerHTML = `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
     el.style.display = 'block'; return;
   }
@@ -2747,6 +2775,12 @@ async function runMorningReflection() {
 function dawn() {
   state.day++;
   state.phase = 'morning';
+  // 夜に家の中にいた場合、朝に家から出られなくなる不具合の修正: ドアの外へ出す
+  if (player.insideHouse) {
+    const owner = player.insideHouse;
+    player.mesh.position.copy(doorFront(owner, 3.6));
+    player.insideHouse = null; player.hidden = false; state.playerHidden = false;
+  }
   $('nightTimer').style.display = 'none';
   scene.fog.density = 0.016; moon.intensity = 1.15; hemi.intensity = 0.9;
   scene.background.set(0x2a3550);

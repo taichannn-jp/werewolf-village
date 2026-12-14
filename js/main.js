@@ -1413,7 +1413,7 @@ function movePlayer(dt) {
   player.mesh.rotation.y += diff * Math.min(1, dt * 14);
 }
 function moveNpc(p, dt) {
-  if (!p.alive || p.sleeping) return;
+  if (!p.alive || p.sleeping || (p.humanControlled && multi.conns.has(people.indexOf(p)))) return;
   if (!p.targetPos && p.waypoints.length) p.targetPos = p.waypoints.shift();
   if (!p.targetPos) return;
   const to = p.targetPos.clone().sub(p.mesh.position); to.y = 0;
@@ -1469,6 +1469,8 @@ function endGame(winner) {
   say('――', winner === 'village' ? '人狼はすべて倒れた。村に朝が戻った。' : '人狼の数が村人を上回った。村は闇に沈んだ。');
   log('役職公開', reveal);
   controls('');
+  playEndingScene(winner);
+  button('真相を見る', () => { controls(''); startReplay(); button('もう一度遊ぶ', () => location.reload()); });
   button('もう一度遊ぶ', () => location.reload());
 }
 function kill(p, cause) {
@@ -1484,6 +1486,7 @@ function kill(p, cause) {
   state.history.push(`${state.day}日目: ${p.name}が${cause}。`);
   observeAll(`${state.day}日目、${p.name}が${cause}`, 9, p);
   if (state.phase === 'night') state.deathsTonight.push(p);
+  replayEvent(`${p.isPlayer ? 'あなた' : p.name}が${cause}（${ROLE_JP[p.role]}）`);
   log('訃報', `${p.name}が${cause}。`);
   hud();
 }
@@ -1528,9 +1531,16 @@ async function sendChat() {
   if (!text || state.chatBusy) return;
   input.value = '';
   if (state.doorChat) { sendDoorChat(text); return; }
+  if (state.multiGuest && multi.hostConn && multi.hostConn.open && ['discussion', 'emergency'].includes(state.phase)) {
+    log('あなた', text);
+    state.history.push(`あなた: ${text}`);
+    multi.hostConn.send({ type: 'chat', text });
+    return;
+  }
   state.chatBusy = true;
   log('あなた', text);
   state.history.push(`あなた: ${text}`);
+  if (multi.host) broadcastMulti({ type: 'chat', name: multi.name, text });
   try {
     if (state.chatTarget) {
       const target = state.chatTarget;
@@ -2945,6 +2955,325 @@ function dawn() {
   hud(); refreshGuide();
 }
 
+
+// ---------- 真相リプレイ記録 ----------
+const replay = { frames: [], events: [], t: 0, timer: 0 };
+function recordReplayFrame(dt) {
+  if (state.over || state.phase === 'menu' || state.phase === 'prologue') return;
+  replay.t += dt; replay.timer -= dt;
+  if (replay.timer > 0) return;
+  replay.timer = 0.5;
+  replay.frames.push({
+    t: replay.t, phase: state.phase, day: state.day,
+    people: people.map((q) => ({ x: +q.mesh.position.x.toFixed(1), y: +q.mesh.position.y.toFixed(1), z: +q.mesh.position.z.toFixed(1), r: +q.mesh.rotation.y.toFixed(2), alive: q.alive, wolf: !!q.wolfForm, light: !!q.lanternOn })),
+  });
+  if (replay.frames.length > 4000) replay.frames.shift();
+}
+function replayEvent(text) { replay.events.push({ t: replay.t, text }); }
+
+
+// ---------- マルチプレイ（キーワードマッチング、ホスト権威型） ----------
+// PeerJS公開ブローカーで接続し、ゲーム状態はホストが持つ。切断しても同じキーワード＋名前で
+// 再接続すれば同じ住民枠に戻れる（ホストが名前で枠を保持）。人数不足分はAI住民。
+const multi = { peer: null, conns: new Map(), host: false, keyword: '', name: '', myIndex: 0, humanSlots: new Map(), statusFn: null };
+function multiStatus(s) { if (multi.statusFn) multi.statusFn(s); say('マルチプレイ', s); }
+function keywordId(kw) {
+  let h = 0; for (const c of kw) h = ((h << 5) - h + c.charCodeAt(0)) | 0;
+  return 'werewolf-village-' + Math.abs(h).toString(36);
+}
+function loadPeerJs() {
+  return new Promise((resolve, reject) => {
+    if (window.Peer) return resolve();
+    const s = document.createElement('script');
+    s.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+    s.onload = resolve; s.onerror = () => reject(new Error('接続用ライブラリを読み込めなかった'));
+    document.head.appendChild(s);
+  });
+}
+async function startMultiplayer({ host, name, keyword, status, onStart }) {
+  multi.host = host; multi.name = name; multi.keyword = keyword; multi.statusFn = status;
+  status('接続中…');
+  try { await loadPeerJs(); } catch (e) { status(e.message); return; }
+  const roomId = keywordId(keyword);
+  if (host) {
+    player.name = name;
+    multi.peer = new window.Peer(roomId, { debug: 0 });
+    multi.peer.on('open', () => { status(`部屋を作った。キーワード「${keyword}」を伝えて、入ってきた人と一緒に始まる。先に始めても、途中参加できる。`); onStart(); startMultiSync(); });
+    multi.peer.on('error', (e) => {
+      if (e.type === 'unavailable-id') status('そのキーワードの部屋は既にある。「部屋に入る」から入ってください。');
+      else status('接続エラー: ' + e.type);
+    });
+    multi.peer.on('connection', (conn) => setupGuestConn(conn));
+  } else {
+    multi.peer = new window.Peer({ debug: 0 });
+    multi.peer.on('open', () => connectToHost(roomId, onStart));
+    multi.peer.on('error', (e) => status('接続エラー: ' + e.type + '。再接続を試みる…'));
+    multi.peer.on('disconnected', () => { status('切断された。再接続中…'); try { multi.peer.reconnect(); } catch (e) {} });
+  }
+}
+function connectToHost(roomId, onStart) {
+  const conn = multi.peer.connect(roomId, { reliable: true, metadata: { name: multi.name } });
+  multi.hostConn = conn;
+  let started = false;
+  conn.on('open', () => {
+    multiStatus('部屋に入った。ホストの村と同期中…');
+    conn.send({ type: 'hello', name: multi.name });
+    if (!started) { started = true; onStart(); }
+    startMultiSync();
+  });
+  conn.on('data', (msg) => handleHostMessage(msg));
+  conn.on('close', () => {
+    multiStatus('ホストとの接続が切れた。5秒後に再接続する（同じ名前で枠に戻れる）。');
+    setTimeout(() => { if (!multi.host) connectToHost(roomId, () => {}); }, 5000);
+  });
+  conn.on('error', () => multiStatus('接続エラー。再接続を待つ…'));
+}
+function setupGuestConn(conn) {
+  conn.on('data', (msg) => {
+    if (msg.type === 'hello') {
+      // 名前で枠を保持: 再接続なら同じ住民に戻す
+      let idx = multi.humanSlots.get(msg.name);
+      if (idx == null) {
+        idx = people.findIndex((q, i) => i > 0 && ![...multi.humanSlots.values()].includes(i));
+        if (idx < 0) { conn.send({ type: 'full' }); return; }
+        multi.humanSlots.set(msg.name, idx);
+        people[idx].name = msg.name;
+        people[idx].humanControlled = true;
+      }
+      multi.conns.set(idx, conn);
+      conn.send({ type: 'assign', index: idx, role: people[idx].role, names: people.map((q) => q.name) });
+      say('マルチプレイ', `${msg.name}が村に入った。`);
+      log('マルチプレイ', `${msg.name}が参加した（${multi.humanSlots.size + 1}人）`);
+    } else if (msg.type === 'move') {
+      const idx = [...multi.conns.entries()].find(([, c]) => c === conn)?.[0];
+      if (idx != null && people[idx].alive) {
+        people[idx].mesh.position.set(msg.x, msg.y || 0, msg.z);
+        people[idx].mesh.rotation.y = msg.r;
+        people[idx].targetPos = null;
+        updateInside(people[idx]);
+      }
+    } else if (msg.type === 'chat') {
+      const idx = [...multi.conns.entries()].find(([, c]) => c === conn)?.[0];
+      if (idx != null) {
+        log(people[idx].name, msg.text);
+        state.history.push(`${people[idx].name}: ${msg.text}`);
+        broadcastMulti({ type: 'chat', name: people[idx].name, text: msg.text });
+      }
+    } else if (msg.type === 'vote') {
+      const idx = [...multi.conns.entries()].find(([, c]) => c === conn)?.[0];
+      if (idx != null) { state.votes[people[idx].name] = msg.target; say('公民館', `${people[idx].name}が投票した。`); }
+    } else if (msg.type === 'ping') {
+      conn.send({ type: 'pong' });
+    }
+  });
+  conn.on('close', () => {
+    const idx = [...multi.conns.entries()].find(([, c]) => c === conn)?.[0];
+    if (idx != null) { multi.conns.delete(idx); say('マルチプレイ', `${people[idx].name}との接続が切れた。同じ名前で戻れば枠に戻れる。AIが代わりに動く。`); }
+  });
+}
+function broadcastMulti(msg) { for (const c of multi.conns.values()) { try { c.send(msg); } catch (e) {} } }
+function handleHostMessage(msg) {
+  if (msg.type === 'assign') {
+    multi.myIndex = msg.index;
+    player.role = msg.role;
+    player.name = multi.name;
+    msg.names.forEach((n, i) => { const j = i === 0 ? msg.index : i === msg.index ? 0 : i; people[j].name = n; });
+    state.multiGuest = true;
+    say('マルチプレイ', `あなたの役職は「${ROLE_JP[msg.role]}」。ホストの村で一緒に遊ぶ。`);
+  } else if (msg.type === 'snapshot') {
+    state.day = msg.day;
+    if (msg.phase && msg.phase !== state.phase && !['menu', 'prologue', 'card'].includes(state.phase)) {
+      state.phase = msg.phase; refreshGuide(); hud();
+    }
+    msg.people.forEach((s, i) => {
+      const j = i === 0 ? multi.myIndex : i === multi.myIndex ? 0 : i;
+      const q = people[j];
+      if (j === 0) { if (!s.alive && player.alive) kill(player, '死んだ'); return; }
+      q.mesh.position.set(s.x, s.alive ? 0 : 0.45, s.z);
+      q.mesh.rotation.y = s.r;
+      q.mesh.rotation.x = s.alive ? 0 : Math.PI / 2;
+      if (q.alive !== s.alive) { q.alive = s.alive; }
+      if (!!q.wolfForm !== s.wolf) setWolfForm(q, s.wolf);
+      setLantern(q, s.light, false);
+    });
+  } else if (msg.type === 'chat') {
+    if (msg.name !== multi.name) { log(msg.name, msg.text); state.history.push(`${msg.name}: ${msg.text}`); }
+  } else if (msg.type === 'full') {
+    multiStatus('部屋が満員だった。');
+  }
+}
+function startMultiSync() {
+  if (multi.syncTimer) return;
+  multi.syncTimer = setInterval(() => {
+    if (multi.host) {
+      broadcastMulti({
+        type: 'snapshot', day: state.day, phase: state.phase,
+        people: people.map((q) => ({ x: +q.mesh.position.x.toFixed(1), z: +q.mesh.position.z.toFixed(1), r: +q.mesh.rotation.y.toFixed(2), alive: q.alive, wolf: !!q.wolfForm, light: !!q.lanternOn })),
+      });
+    } else if (multi.hostConn && multi.hostConn.open) {
+      multi.hostConn.send({ type: 'move', x: +player.mesh.position.x.toFixed(1), y: +player.mesh.position.y.toFixed(1), z: +player.mesh.position.z.toFixed(1), r: +player.mesh.rotation.y.toFixed(2) });
+      multi.hostConn.send({ type: 'ping' });
+    }
+  }, 200);
+}
+
+// ---------- タイトルメニューとプロローグ ----------
+function overlayDiv(id, html) {
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement('div'); el.id = id; document.body.appendChild(el); }
+  el.innerHTML = html; el.style.display = 'flex';
+  return el;
+}
+const MENU_CSS = 'position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(4,6,12,.72);backdrop-filter:blur(4px);color:#f2ecdc;font-family:sans-serif;text-align:center;padding:20px';
+const MENU_BTN = 'min-width:260px;padding:14px 22px;font-size:17px;border-radius:10px;border:1px solid rgba(255,217,122,.5);background:rgba(20,26,40,.92);color:#f2ecdc;cursor:pointer';
+function showMenu() {
+  state.phase = 'menu';
+  sound.setBgm('day');
+  const el = overlayDiv('titleMenu', `
+    <div style="font-size:15px;letter-spacing:.35em;color:#ffd97a">霧の村</div>
+    <div style="font-size:42px;font-weight:700">人狼の村</div>
+    <div style="opacity:.85;max-width:520px;line-height:1.7">夜は実際に村を歩き、明かりの範囲だけが見える。<br>目撃したことだけが、翌朝の議論の材料になる。</div>
+    <button id="menuSingle" style="${MENU_BTN}">シングルプレイ</button>
+    <button id="menuMulti" style="${MENU_BTN}">マルチプレイ（キーワード）</button>
+    <button id="menuSettings" style="${MENU_BTN}">設定</button>`);
+  el.style.cssText = MENU_CSS;
+  $('menuSingle').onclick = () => { sound.unlock(); el.style.display = 'none'; playPrologue(() => showRoleCard()); };
+  $('menuMulti').onclick = () => { sound.unlock(); showMultiMenu(el); };
+  $('menuSettings').onclick = () => { sound.unlock(); openSettings(true); };
+}
+function showMultiMenu(el) {
+  el.innerHTML = `
+    <div style="font-size:28px;font-weight:700">マルチプレイ</div>
+    <div style="opacity:.85;line-height:1.7">同じキーワードを入れた人同士で同じ村に入る。<br>人数が足りない分はAI住民が補う。</div>
+    <input id="multiName" placeholder="あなたの名前" maxlength="12" style="padding:12px 16px;font-size:16px;border-radius:8px;border:1px solid #888;background:#101624;color:#f2ecdc;text-align:center">
+    <input id="multiKeyword" placeholder="キーワード（合言葉）" maxlength="24" style="padding:12px 16px;font-size:16px;border-radius:8px;border:1px solid #888;background:#101624;color:#f2ecdc;text-align:center">
+    <button id="multiHost" style="${MENU_BTN}">このキーワードで部屋を作る</button>
+    <button id="multiJoin" style="${MENU_BTN}">このキーワードの部屋に入る</button>
+    <div id="multiStatus" style="min-height:24px;color:#ffd97a"></div>
+    <button id="multiBack" style="${MENU_BTN}">戻る</button>`;
+  $('multiBack').onclick = showMenu;
+  const start = (host) => {
+    const name = $('multiName').value.trim() || '旅人';
+    const kw = $('multiKeyword').value.trim();
+    if (!kw) { $('multiStatus').textContent = 'キーワードを入れてください'; return; }
+    startMultiplayer({ host, name, keyword: kw, status: (s) => { const n = $('multiStatus'); if (n) n.textContent = s; },
+      onStart: () => { el.style.display = 'none'; playPrologue(() => showRoleCard()); } });
+  };
+  $('multiHost').onclick = () => start(true);
+  $('multiJoin').onclick = () => start(false);
+}
+function playPrologue(done) {
+  state.phase = 'prologue';
+  const seerP = people.find((q) => q.role === 'seer') || people[1];
+  const wolfP = people.find((q) => q.role === 'wolf') || people[2];
+  const cuts = [
+    { pos: new THREE.Vector3(26, 14, 30), look: new THREE.Vector3(0, 1, 0), text: '山あいの小さな村。霧が濃く、夜は明かりの範囲しか見えない。', bgm: 'day' },
+    { pos: hallPos.clone().add(new THREE.Vector3(10, 4, 14)), look: hallPos.clone().setY(2), text: '住民は9人。昼は公民館で議論し、夜は各自の家へ帰る。', bgm: 'day' },
+    { pos: seerP.home.clone().add(new THREE.Vector3(7, 3.5, 9)), look: seerP.home.clone().setY(1.5), text: '占い師は夜、自分の家に籠って占う。結果は確かだが、名乗る者が本物とは限らない。', bgm: 'discussion' },
+    { pos: wolfP.home.clone().add(new THREE.Vector3(-9, 3, 12)), look: wolfP.home.clone().setY(1.5), text: '数日前から、家畜が襲われるようになった。人の仕業ではない、という噂が流れている。', bgm: 'night' },
+    { pos: new THREE.Vector3(-20, 6, -24), look: new THREE.Vector3(0, 2, 0), text: '人狼が、この村に紛れ込んでいる。あなたは旅人として村に着いた。', bgm: 'night' },
+  ];
+  let i = 0, timer = null;
+  const el = overlayDiv('prologueUi', `
+    <div id="prologueText" style="position:fixed;left:50%;bottom:9%;transform:translateX(-50%);max-width:760px;width:92vw;padding:16px 22px;background:rgba(4,6,12,.78);border-radius:12px;font-size:19px;line-height:1.8;color:#f2ecdc;text-align:center"></div>
+    <button id="prologueSkip" style="position:fixed;right:18px;bottom:18px;padding:10px 18px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:rgba(10,14,24,.8);color:#f2ecdc;cursor:pointer">スキップ</button>`);
+  el.style.cssText = 'position:fixed;inset:0;z-index:85;background:transparent;cursor:pointer';
+  const finish = () => { clearTimeout(timer); state.cutCam = null; el.style.display = 'none'; done(); };
+  const next = () => {
+    if (i >= cuts.length) { finish(); return; }
+    const c = cuts[i++];
+    state.cutCam = { pos: c.pos, look: c.look };
+    sound.setBgm(c.bgm);
+    $('prologueText').textContent = c.text;
+    clearTimeout(timer); timer = setTimeout(next, 4600);
+  };
+  el.onclick = next;
+  $('prologueSkip').onclick = (e) => { e.stopPropagation(); finish(); };
+  next();
+}
+
+// ---------- 決着シーンと真相リプレイ ----------
+function playEndingScene(winner) {
+  const alive = people.filter((q) => q.alive);
+  if (winner === 'village') {
+    scene.background.set(0x87a6c8); scene.fog.density = 0.008; moon.intensity = 1.6; hemi.intensity = 1.3;
+    alive.forEach((q, i) => {
+      const ang = (i / Math.max(1, alive.length)) * Math.PI * 2;
+      q.targetPos = new THREE.Vector3(hallPos.x + Math.sin(ang) * 5, 0, hallPos.z + Math.cos(ang) * 5 + 6);
+      q.waypoints = []; q.pace = 'dash';
+    });
+    state.cutCam = { pos: hallPos.clone().add(new THREE.Vector3(12, 7, 20)), look: hallPos.clone().setY(1.5) };
+    say('――', '人狼はすべて倒れた。住民が公民館前に集まり、安堵の声が上がる。村に朝が戻った。');
+  } else {
+    const wolves = alive.filter((q) => q.role === 'wolf');
+    const rest = alive.filter((q) => q.role !== 'wolf');
+    wolves.forEach((w) => setWolfForm(w, true));
+    rest.forEach((q) => { q.targetPos = q.home.clone(); q.waypoints = []; q.pace = 'dash'; q.nightAction = 'flee'; });
+    wolves.forEach((w, i) => { const prey = rest[i % Math.max(1, rest.length)]; if (prey) { w.targetPos = prey.mesh.position.clone(); w.waypoints = []; w.pace = 'dash'; } });
+    state.cutCam = { pos: new THREE.Vector3(18, 10, 24), look: new THREE.Vector3(0, 1, 0) };
+    say('――', '人狼が正体をむき出しにした。残りの住民を追いかけ、村は闇に沈んでいく。');
+    let dark = 0;
+    const iv = setInterval(() => {
+      dark += 0.08;
+      scene.fog.density = 0.016 + dark * 0.05;
+      moon.intensity = Math.max(0.05, 1.15 - dark);
+      hemi.intensity = Math.max(0.03, 0.9 - dark);
+      if (dark >= 1) clearInterval(iv);
+    }, 300);
+  }
+}
+function startReplay() {
+  if (!replay.frames.length) { say('真相', '記録が残っていない。'); return; }
+  state.phase = 'replay';
+  let idx = 0, playing = true, speed = 2, follow = -1, evIdx = 0;
+  const el = overlayDiv('replayUi', `
+    <div style="position:fixed;left:50%;top:16px;transform:translateX(-50%);padding:10px 20px;background:rgba(4,6,12,.8);border-radius:10px;color:#f2ecdc;font-size:17px">真相 <span id="replayClock"></span></div>
+    <div id="replayEvent" style="position:fixed;left:50%;bottom:110px;transform:translateX(-50%);max-width:760px;width:92vw;padding:12px 18px;background:rgba(4,6,12,.78);border-radius:10px;color:#ffd97a;font-size:16px;text-align:center"></div>
+    <div style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:96vw">
+      <button id="rpPlay" style="${MENU_BTN};min-width:110px;padding:10px">一時停止</button>
+      <button id="rpSpeed" style="${MENU_BTN};min-width:110px;padding:10px">速度 x2</button>
+      <button id="rpView" style="${MENU_BTN};min-width:170px;padding:10px">視点: 俯瞰</button>
+      <button id="rpExit" style="${MENU_BTN};min-width:110px;padding:10px">終わる</button>
+    </div>`);
+  el.style.cssText = 'position:fixed;inset:0;z-index:85;background:transparent;pointer-events:none';
+  el.querySelectorAll('button').forEach((b) => { b.style.pointerEvents = 'auto'; });
+  people.forEach((q) => { q.mesh.visible = true; if (q.mesh.userData.label) q.mesh.userData.label.visible = true; });
+  const iv = setInterval(() => {
+    if (!playing) return;
+    idx = Math.min(replay.frames.length - 1, idx + speed);
+    const fr = replay.frames[idx];
+    fr.people.forEach((s, i) => {
+      const q = people[i];
+      q.mesh.position.set(s.x, s.alive ? s.y : 0.45, s.z);
+      q.mesh.rotation.y = s.r;
+      q.mesh.rotation.x = s.alive ? 0 : Math.PI / 2;
+      if (!!q.wolfForm !== s.wolf) setWolfForm(q, s.wolf);
+    });
+    $('replayClock').textContent = `${fr.day}日目 ${{ night: '夜', discussion: '議論', vote: '投票', morning: '朝', emergency: '緊急議論', intro: '夕方' }[fr.phase] || ''} ${Math.floor(fr.t / 60)}:${String(Math.floor(fr.t % 60)).padStart(2, '0')}`;
+    while (evIdx < replay.events.length && replay.events[evIdx].t <= fr.t) {
+      $('replayEvent').textContent = replay.events[evIdx].text; evIdx++;
+    }
+    if (follow >= 0) {
+      const q = people[follow];
+      const back = new THREE.Vector3(Math.sin(q.mesh.rotation.y), 0, Math.cos(q.mesh.rotation.y)).multiplyScalar(-6);
+      state.cutCam = { pos: q.mesh.position.clone().add(back).add(new THREE.Vector3(0, 3.4, 0)), look: q.mesh.position.clone().setY(1.6) };
+    } else {
+      state.cutCam = { pos: new THREE.Vector3(24, 26, 30), look: new THREE.Vector3(0, 0, -4) };
+    }
+    if (idx >= replay.frames.length - 1) { playing = false; $('rpPlay').textContent = '最初から'; }
+  }, 500);
+  $('rpPlay').onclick = () => {
+    if (idx >= replay.frames.length - 1) { idx = 0; evIdx = 0; playing = true; $('rpPlay').textContent = '一時停止'; return; }
+    playing = !playing; $('rpPlay').textContent = playing ? '一時停止' : '再生';
+  };
+  $('rpSpeed').onclick = () => { speed = speed >= 8 ? 1 : speed * 2; $('rpSpeed').textContent = `速度 x${speed}`; };
+  $('rpView').onclick = () => {
+    follow = follow + 1 >= people.length ? -1 : follow + 1;
+    $('rpView').textContent = follow < 0 ? '視点: 俯瞰' : `視点: ${people[follow].isPlayer ? 'あなた' : people[follow].name}（${ROLE_JP[people[follow].role]}）`;
+  };
+  $('rpExit').onclick = () => { clearInterval(iv); el.style.display = 'none'; state.cutCam = null; state.phase = 'end'; };
+}
+
 // ---------- 導入 ----------
 function intro() {
   state.phase = 'intro';
@@ -2958,7 +3287,7 @@ function intro() {
   button('村を歩いてみる', () => { say('村', 'WASDで歩ける。近くの人にはTキーで話しかけられる。準備ができたら夜を迎えよう。'); controls(''); button('1日目の夜を迎える', startNight); });
   refreshGuide();
 }
-showRoleCard();
+showMenu();
 
 // QA用フック
 window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }),
@@ -2975,6 +3304,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
+  recordReplayFrame(dt);
   movePlayer(dt);
   people.filter((p) => !p.isPlayer).forEach((p) => moveNpc(p, dt));
   if (state.phase === 'night' && !state.over) nightUpdate(dt);
@@ -3004,8 +3334,14 @@ function animate() {
   } else {
     vig.style.background = 'radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)';
   }
-  camera.position.copy(eye);
-  camera.lookAt(eye.clone().add(fwd));
+  if (state.cutCam) {
+    camera.position.copy(state.cutCam.pos);
+    camera.lookAt(state.cutCam.look);
+    player.mesh.visible = true;
+  } else {
+    camera.position.copy(eye);
+    camera.lookAt(eye.clone().add(fwd));
+  }
   sound.updateListener(player.mesh.position, camYaw);
   // 一人称の手元明かり（自分の体は描かないので光源を目元に置く）
   eyeLight.position.copy(eye).addScaledVector(fwd, 0.6);

@@ -293,6 +293,9 @@ people.forEach((p, i) => {
   const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16),
     new THREE.MeshStandardMaterial({ color: 0x8a6ae8, emissive: 0x4a2a9a, emissiveIntensity: 0.7, roughness: 0.25 }));
   orb.position.set(1.5, 1.08, -1.7); g.add(orb);
+  // 間仕切り壁: 寝室（ベッド側）と居室（占い机側）を区切る。ドア側（b>0.3）は開口
+  addBox(0.16, 3.6, 2.6, wallMat, 0, 1.8, -1.0);
+  addBox(0.2, 0.18, 2.6, innerMat, 0, 3.55, -1.0, false);
   const sw = addBox(0.22, 0.3, 0.08, new THREE.MeshStandardMaterial({ color: 0xf2ecdc, roughness: 0.6 }), 0.85, 1.5, 2.12, false);
   p.bedLocal = { a: -1.9, b: -1.0 };
   p.tableLocal = { a: 1.5, b: -1.7 };
@@ -1334,6 +1337,7 @@ function wallBlocked(prev, pos) {
       [2.7, -2.3, 2.7, -0.55, false],
       [2.7, 0.55, 2.7, 2.3, false],
       [2.7, -0.55, 2.7, 0.55, owner.windowBroken],
+      [0, -2.3, 0, 0.3, false], // 間仕切り壁（寝室と居室の区切り。b>0.3が開口）
     ];
     for (const [a0, b0, a1, b1, passable] of walls) {
       if (passable) continue;
@@ -2077,14 +2081,14 @@ function applyAiActions(actions) {
 
 
 // 照準判定: カメラ中心（照準）が対象を捉えているか。近づくだけでは反応しない（2026-12-14 ユーザー指示）
-function aimScore(worldPos, maxDist) {
+function aimScore(worldPos, maxDist, minCos = 0.90) {
   const eye = player.mesh.position.clone(); eye.y += 2.08;
   const to = worldPos.clone().sub(eye);
   const dist = to.length();
   if (dist > maxDist || dist < 0.01) return null;
   const fwd = new THREE.Vector3(-Math.sin(camYaw) * Math.cos(camPitch), -Math.sin(camPitch), -Math.cos(camYaw) * Math.cos(camPitch));
   const cos = to.normalize().dot(fwd);
-  return cos > 0.90 ? cos : null; // 約25度以内
+  return cos > minCos ? cos : null; // 既定は約25度以内
 }
 function aimedPerson() {
   let best = null;
@@ -2110,13 +2114,15 @@ function playerContext() {
     // 照準を合わせた対象だけが候補になる。複数捉えたら照準に最も近いもの
     const cands = [];
     const add = (ctx, a, b, y, maxDist) => {
-      const s = aimScore(houseWorld(inside, a, b, y), maxDist);
-      if (s != null) cands.push({ ctx, s });
+      const wp = houseWorld(inside, a, b, y);
+      // 室内は照準を絞る（約16度）。ベッドの判定が広くて占い机を奪わないよう、距離も減点する
+      const s = aimScore(wp, maxDist, 0.96);
+      if (s != null) cands.push({ ctx, s: s - player.mesh.position.distanceTo(wp) * 0.03 });
     };
     if (inside === player && player.role === 'seer' && !state.seerDone)
-      add({ id: 'divine', label: '占い道具で占う相手を選ぶ', owner: inside }, inside.tableLocal.a, inside.tableLocal.b, 1.0, 5);
-    add({ id: 'sleep', label: 'ベッドで寝る（体力回復）', owner: inside }, inside.bedLocal.a, inside.bedLocal.b, 0.8, 5);
-    add({ id: 'light', label: `電気を${inside.houseLight ? '消す' : 'つける'}（窓明かりで外から見える）`, owner: inside }, inside.switchLocal.a, inside.switchLocal.b, 1.4, 5);
+      add({ id: 'divine', label: '占い道具で占う相手を選ぶ', owner: inside }, inside.tableLocal.a, inside.tableLocal.b, 1.0, 3.2);
+    add({ id: 'sleep', label: 'ベッドで寝る（体力回復）', owner: inside }, inside.bedLocal.a, inside.bedLocal.b, 0.8, 2.6);
+    add({ id: 'light', label: `電気を${inside.houseLight ? '消す' : 'つける'}（窓明かりで外から見える）`, owner: inside }, inside.switchLocal.a, inside.switchLocal.b, 1.4, 3.2);
     add({ id: 'exit', label: 'ドアを開けて外へ出る', owner: inside }, 0, 2.3, 1.4, 6);
     if (inside.windowBroken)
       add({ id: 'exit-window', label: '割れた窓から外へ出る', owner: inside }, 2.7, 0, 1.4, 6);

@@ -14,15 +14,22 @@ const MODELS = [GEMINI_MODEL, 'gemini-3.5-flash-lite'].filter(Boolean);
 // モデル出力のJSONを頑健に読む: 最初の完全なオブジェクトだけを切り出し、
 // 末尾カンマ・引用符なしキー等の軽微な崩れを修復してから読む（2026-12-14 実エラー2件への対策）
 function parseAiJson(text) {
-  const start = text.indexOf('{');
+  // モデルが [{...}] のように配列で包んで返すことがある（2026-12-15 実測）。
+  // 先頭が [ なら配列として読み、後段の正規化で吸収する。
+  const firstObj = text.indexOf('{');
+  const firstArr = text.indexOf('[');
+  const asArray = firstArr >= 0 && (firstObj < 0 || firstArr < firstObj);
+  const start = asArray ? firstArr : firstObj;
   if (start < 0) throw new Error('NO_JSON');
+  const open = asArray ? '[' : '{';
+  const close = asArray ? ']' : '}';
   let depth = 0, inStr = false, esc = false, end = -1;
   for (let i = start; i < text.length; i++) {
     const c = text[i];
     if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
     if (c === '"') inStr = true;
-    else if (c === '{') depth++;
-    else if (c === '}') { depth--; if (depth === 0) { end = i; break; } }
+    else if (c === open || c === '{' || c === '[') depth++;
+    else if (c === close || c === '}' || c === ']') { depth--; if (depth === 0) { end = i; break; } }
   }
   let s = end >= 0 ? text.slice(start, end + 1) : text.slice(start);
   try { return JSON.parse(s); } catch (e) {}
@@ -33,7 +40,38 @@ function parseAiJson(text) {
   return JSON.parse(repaired);
 }
 
-async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = []) {
+// 応答の形崩れを吸収する: [{statements:[...]}] / [{name,text},...] / {statement:[...]} 等。
+// 吸収できない・中身が空なら、原因が分かるコード付きエラーにして次モデル/キーで再試行させる。
+function normalizeList(out, key, aliases = []) {
+  let o = out;
+  if (Array.isArray(o)) {
+    if (o.length === 1 && o[0] && typeof o[0] === 'object' && !Array.isArray(o[0]) && (Array.isArray(o[0][key]) || aliases.some((a) => Array.isArray(o[0][a])))) o = o[0];
+    else o = { [key]: o };
+  }
+  if (o && typeof o === 'object' && !Array.isArray(o[key])) {
+    for (const a of aliases) if (Array.isArray(o[a])) { o = { ...o, [key]: o[a] }; break; }
+  }
+  if (!o || !Array.isArray(o[key]) || !o[key].length) {
+    const keys = o && typeof o === 'object' ? Object.keys(o).join(',') : typeof o;
+    const err = new Error(`EMPTY: ${key}が空または欠落 (keys=${keys})`);
+    err.code = 'EMPTY';
+    throw err;
+  }
+  return o;
+}
+function normalizeText(out) {
+  let o = out;
+  if (Array.isArray(o)) o = o[0];
+  if (typeof o === 'string') o = { text: o };
+  if (!o || !o.text) {
+    const err = new Error('EMPTY: textが空または欠落');
+    err.code = 'EMPTY';
+    throw err;
+  }
+  return o;
+}
+
+async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = [], normalize = null) {
   if (!API_KEYS.length) throw new Error('NO_KEY');
   let lastErr = null;
   for (let ki = 0; ki < API_KEYS.length; ki++) {
@@ -70,8 +108,29 @@ async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = [
           throw err;
         }
         const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.map((x) => x.text || '').join('') || '';
-        const parsed = parseAiJson(text);
+        const cand = data?.candidates?.[0];
+        const text = cand?.content?.parts?.map((x) => x.text || '').join('') || '';
+        if (!text.trim()) {
+          const reason = cand?.finishReason || data?.promptFeedback?.blockReason || 'NO_CANDIDATE';
+          const err = new Error(`EMPTY_TEXT: 応答テキストが空 (finishReason=${reason})`);
+          err.code = 'EMPTY_TEXT'; err.model = model;
+          throw err;
+        }
+        let parsed;
+        try { parsed = parseAiJson(text); } catch (pe) {
+          const err = new Error(`BAD_JSON: JSONとして読めない (finishReason=${cand?.finishReason || '-'}, textLen=${text.length})`);
+          err.code = 'BAD_JSON'; err.model = model;
+          throw err;
+        }
+        // 形の検証もリトライ内側で行う。1回の形崩れで全滅させず、次モデル/キーへ進む
+        // （2026-12-15: 議論初回生成が EMPTY で止まった。検証が外側にあったのが原因）。
+        if (normalize) {
+          try { parsed = normalize(parsed); } catch (ne) {
+            ne.message += ` (model=${model}, finishReason=${cand?.finishReason || '-'}, textLen=${text.length})`;
+            ne.model = model;
+            throw ne;
+          }
+        }
         keyIndex = (keyIndex + ki) % API_KEYS.length;
         return parsed;
       } catch (e) {
@@ -183,7 +242,7 @@ export const SYSTEM_PROMPT = `# システムプロンプト：3D空間人狼AI�
   - 叫び声や窓が割れる音、走る足音が聞こえた方角と時刻を記憶し、近くにいた人物を割り出せ。
 - 視界と姿の切り替え
   - 村人側はランタンの範囲しか見えない。ランタンを消した瞬間を目撃された人物は、身を隠す意図があったとして強く疑われる。
-  - 人狼は人の姿と狼の姿を切り替えられる。狼の姿は夜視と引っ掻き襲撃が可能だが、目撃されれば確定黒となる。
+  - 人狼は人の姿と狼の姿を切り替えられる。狼の姿は夜視と引っ掻き襲撃が可能で、移動速度は人間の1.5倍になる。狼の姿では名札も個人を特定できる色・装備も無く、見た者には「正体不明の狼」としか分からない（相方の人狼だけは分かる）。狼の姿を目撃されても、誰が狼かまでは特定できない。
 - 緊急の鐘
   - 中央の鐘が鳴ると全員が強制集合し、緊急議論になる。
   - 人狼は事前に鐘の縄を切って鳴らせなくすることができる。縄が切られていた場合、直前に中央付近へ近づいた人物が容疑者になる。
@@ -226,8 +285,7 @@ ${castLines(state, aiPeople)}
 占い師は結果の公表／伏せる判断を定石に沿って行う。人狼は占い騙りをするかどうかも含め、村人のふりをして立ち回る。
 あわせて、各AI住民が他の住民（プレイヤー「あなた」を含む）への信頼度をどう変えるかも出す（-15〜+15。証言が自分の目撃と一致すれば加点、矛盾・電気や窓の物理的事実と合わなければ減点）。
 JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前","belief":"今の見立てを1文で（誰が怪しいか・盤面の整理）"}],"trust":[{"from":"住民名","to":"相手の名前","delta":数値}]}`;
-const out = await callGemini(SYSTEM_BASE, user);
-if (!Array.isArray(out.statements) ||!out.statements.length) throw new Error('EMPTY');
+const out = await callGemini(SYSTEM_BASE, user, 2200, [], (o) => normalizeList(o, 'statements', ['statement', 'dialogue']));
 out.statements.trust = Array.isArray(out.trust) ? out.trust : [];
 return out.statements;
 }
@@ -248,8 +306,7 @@ ${castLines(state, aiPeople)}
 プレイヤーの発言に反応するAI住民を2〜3人選び、順に発言させる。全員は発言しない。反応は発言内容に直接答えること（質問には答える、疑われたら反論する、占い結果を聞かれたら公表判断をする等）。
 各発言者は現時点の投票先も示す（人狼は相方に投票しない）。
 JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前","belief":"今の見立てを1文で（誰が怪しいか・盤面の整理）"}]}`;
-const out = await callGemini(SYSTEM_BASE, user, 900);
-if (!Array.isArray(out.statements) ||!out.statements.length) throw new Error('EMPTY');
+const out = await callGemini(SYSTEM_BASE, user, 1200, [], (o) => normalizeList(o, 'statements', ['statement', 'dialogue']));
 return out.statements.slice(0, 3);
 }
 
@@ -276,8 +333,7 @@ ${castLines(state, aiPeople)}
 - 投票先がほぼ収束し、新しい論点が出尽くして結論に至ったと判断できる場合のみ settled=true にし、summary に結論（誰が最も疑われているか・残る対立点）を1文で書く。まだ割れている・詰めが残るなら settled=false。
 あわせて信頼度の増減（-15〜+15）も出す。
 JSONのみ返す: {"statements":[{"name":"名前","text":"発言","vote":"投票先の名前","belief":"今の見立てを1文で"}],"trust":[{"from":"住民名","to":"相手の名前","delta":数値}],"settled":true/false,"summary":"結論を1文で（settled=falseなら空文字）"}`;
-const out = await callGemini(SYSTEM_BASE, user, 1100);
-if (!Array.isArray(out.statements) || !out.statements.length) throw new Error('EMPTY');
+const out = await callGemini(SYSTEM_BASE, user, 1600, [], (o) => normalizeList(o, 'statements', ['statement', 'dialogue']));
 out.statements.trust = Array.isArray(out.trust) ? out.trust : [];
 out.statements.settled = !!out.settled;
 out.statements.summary = out.summary || '';
@@ -295,8 +351,7 @@ ${castLines(state, [person])}
 
 ${person.name}として1〜3文で返答する。役職の秘密は、名乗り出る判断をした場合を除き明かさない。人狼なら村人のふりをして嘘をついてよい。
 JSONのみ返す: {"text":"返答"}`;
-const out = await callGemini(SYSTEM_BASE, user, 500);
-if (!out.text) throw new Error('EMPTY');
+const out = await callGemini(SYSTEM_BASE, user, 700, [], normalizeText);
 return out.text;
 }
 
@@ -315,7 +370,7 @@ export async function decideNightActions(state, situation = '') {
     const seen = state.people
       .filter((q) => q !== p && q.alive && !q.insideHouse && q.mesh && p.mesh
         && q.mesh.position.distanceTo(p.mesh.position) <= sightOf(p))
-      .map((q) => `${q.isPlayer ? '旅人' : q.name}（${dist(p.mesh.position, q.mesh.position)}m${q.role === 'wolf' && q.wolfForm ? '・狼の姿' : ''}・ランタン${q.lanternOn ? '点' : '消'}）`)
+      .map((q) => `${q.role === 'wolf' && q.wolfForm && p.role !== 'wolf' ? '正体不明の狼' : q.isPlayer ? '旅人' : q.name}（${dist(p.mesh.position, q.mesh.position)}m${q.role === 'wolf' && q.wolfForm ? '・狼の姿' : ''}・ランタン${q.lanternOn ? '点' : '消'}）`)
       .join('、') || 'なし';
     const places = p.mesh && p.home
       ? `自宅まで${dist(p.mesh.position, p.home)}m / 中央の鐘まで${Math.round(Math.hypot(p.mesh.position.x, p.mesh.position.z - 1))}m`
@@ -359,8 +414,7 @@ goal（目標）:
 - knock_response: 自宅をノックされたら open（開ける）/ ignore（無視する）。誰が来たかは分からない前提で決める
 JSONのみ返す: {"actions":[{"name":"名前","goal":"目標","target_id":"対象の名前またはnull","stance":"walk/sneak/dash","lantern":"onまたはoff","house_light":"onまたはoff","form":"human/wolf/null","inner_thought":"内心メモ","knock_response":"openまたはignore"}]}`;
   const images = aiPeople.flatMap((p) => (p.captures || []).slice(-1)).slice(0, 3);
-  const out = await callGemini(SYSTEM_BASE, user, 1300, images);
-  if (!Array.isArray(out.actions) || !out.actions.length) throw new Error('EMPTY');
+  const out = await callGemini(SYSTEM_BASE, user, 1800, images, (o) => normalizeList(o, 'actions', ['action']));
   return out.actions;
 }
 
@@ -381,7 +435,6 @@ ${blocks}
 各AI住民について、自分の視覚・聴覚ログと記憶だけに基づいて朝の振り返りを作る。ログにない出来事を事実として捏造しない（人狼は嘘のアリバイ案を別に用意してよい）。暗闇で見えなかった対象は「人影」として扱う。家の電気・窓の破損・ノック・音の方角といった物理的な事実を重視する。
 JSONのみ返す: {"reflections":[{"name":"名前","summary":"昨夜見たこと・聞いたことの要約を2文以内で","suspect":"怪しい人物とその理由を1文で","plan":"今日の議論方針を1文で（人狼は嘘のアリバイ案を含む）"}]}`;
   const images = aiPeople.flatMap((p) => (p.captures || []).slice(-1)).slice(0, 4);
-  const out = await callGemini(SYSTEM_BASE, user, 1300, images);
-  if (!Array.isArray(out.reflections) || !out.reflections.length) throw new Error('EMPTY');
+  const out = await callGemini(SYSTEM_BASE, user, 1800, images, (o) => normalizeList(o, 'reflections', ['reflection']));
   return out.reflections;
 }

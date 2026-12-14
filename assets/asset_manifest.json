@@ -1,0 +1,112 @@
+{
+  "assets": {
+    "house": {
+      "blend": "blender/house.blend",
+      "glb": "assets/house.glb",
+      "tris": 3288,
+      "glb_bytes": 432804
+    },
+    "town_hall": {
+      "blend": "blender/town_hall.blend",
+      "glb": "assets/town_hall.glb",
+      "tris": 1612,
+      "glb_bytes": 328588
+    },
+    "emergency_bell": {
+      "blend": "blender/emergency_bell.blend",
+      "glb": "assets/emergency_bell.glb",
+      "tris": 1788,
+      "glb_bytes": 289012
+    },
+    "street_lamp": {
+      "blend": "blender/street_lamp.blend",
+      "glb": "assets/street_lamp.glb",
+      "tris": 292,
+      "glb_bytes": 41564
+    },
+    "tree_pine": {
+      "blend": "blender/tree_pine.blend",
+      "glb": "assets/tree_pine.glb",
+      "tris": 216,
+      "glb_bytes": 54296
+    },
+    "tree_oak": {
+      "blend": "blender/tree_oak.blend",
+      "glb": "assets/tree_oak.glb",
+      "tris": 538,
+      "glb_bytes": 60876
+    },
+    "char_male_sturdy": {
+      "blend": "blender/char_male_sturdy.blend",
+      "glb": "assets/char_male_sturdy.glb",
+      "tris": 3072,
+      "glb_bytes": 138756
+    },
+    "char_male_slim": {
+      "blend": "blender/char_male_slim.blend",
+      "glb": "assets/char_male_slim.glb",
+      "tris": 3072,
+      "glb_bytes": 138668
+    },
+    "char_female_dress": {
+      "blend": "blender/char_female_dress.blend",
+      "glb": "assets/char_female_dress.glb",
+      "tris": 3164,
+      "glb_bytes": 141396
+    },
+    "char_female_slim": {
+      "blend": "blender/char_female_slim.blend",
+      "glb": "assets/char_female_slim.glb",
+      "tris": 3164,
+      "glb_bytes": 142728
+    },
+    "werewolf": {
+      "blend": "blender/werewolf.blend",
+      "glb": "assets/werewolf.glb",
+      "tris": 1808,
+      "glb_bytes": 272056
+    },
+    "plaza": {
+      "blend": "blender/plaza.blend",
+      "glb": "assets/plaza.glb",
+      "tris": 1624,
+      "glb_bytes": 173088
+    },
+    "well": {
+      "blend": "blender/well.blend",
+      "glb": "assets/well.glb",
+      "tris": 932,
+      "glb_bytes": 263304
+    },
+    "barrel": {
+      "blend": "blender/barrel.blend",
+      "glb": "assets/barrel.glb",
+      "tris": 364,
+      "glb_bytes": 147604
+    },
+    "crate": {
+      "blend": "blender/crate.blend",
+      "glb": "assets/crate.glb",
+      "tris": 316,
+      "glb_bytes": 154708
+    },
+    "firewood": {
+      "blend": "blender/firewood.blend",
+      "glb": "assets/firewood.glb",
+      "tris": 612,
+      "glb_bytes": 202368
+    },
+    "fence": {
+      "blend": "blender/fence.blend",
+      "glb": "assets/fence.glb",
+      "tris": 220,
+      "glb_bytes": 147976
+    },
+    "bench": {
+      "blend": "blender/bench.blend",
+      "glb": "assets/bench.glb",
+      "tris": 264,
+      "glb_bytes": 151316
+    }
+  }
+}

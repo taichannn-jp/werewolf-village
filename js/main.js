@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { generateDiscussion, generateReplies, generateDiscussionContinuation, generatePrivateReply, decideNightActions, generateReflections } from './ai.js';
+import { sound, loadAudioSettings, saveAudioSettings } from './audio.js';
 
 // ---------- 住民 ----------
 const CAST = [
@@ -301,7 +302,8 @@ people.forEach((p, i) => {
   p.roomLight = roomLight;
   lamp(x - Math.sin(ang) * 4.2, z - Math.cos(ang) * 4.2);
 });
-function setHouseLight(owner, on) {
+function setHouseLight(owner, on, silent = false) {
+  const changed = owner.houseLight !== on;
   owner.houseLight = on;
   if (owner.windowMesh && !owner.windowBroken) {
     owner.windowMesh.material.emissiveIntensity = on ? 1.1 : 0.02;
@@ -309,15 +311,20 @@ function setHouseLight(owner, on) {
     owner.windowMesh.material.opacity = on ? 0.9 : 0.55;
   }
   if (owner.roomLight) owner.roomLight.intensity = on ? 9 : 0;
+  if (!silent && changed && state.phase === 'night' && (owner === player.insideHouse || player.mesh.position.distanceTo(owner.home) < 16)) {
+    sound.playSwitch(on);
+  }
 }
 function setWindowBroken(owner, on) {
   owner.windowBroken = on;
   if (owner.windowMesh) owner.windowMesh.visible = !on;
   if (owner.windowShards) owner.windowShards.visible = on;
 }
-function setDoorOpen(owner, on) {
+function setDoorOpen(owner, on, silent = false) {
+  const changed = owner.doorOpen !== on;
   owner.doorOpen = on;
   if (owner.doorPivot) owner.doorPivot.rotation.y = on ? -1.85 : 0;
+  if (!silent && changed && state.phase === 'night') sound.playDoor(on, doorFront(owner, 0.5));
 }
 
 // 木
@@ -542,7 +549,19 @@ function animatePerson(p, dt, t) {
     u.arms[1].rotation.x = wolfRun ? -1.0 - s * 0.5 : s * 0.8;
     p.mesh.position.y = Math.abs(Math.cos(p.animPhase)) * 0.07;
     u.headG.rotation.x = wolfRun ? 0.22 : 0.04;
+    // 足音: 自分・近くの住民（忍び足は小さく、走ると大きい）
+    if (['intro', 'morning', 'night'].includes(state.phase) && !p.sleeping) {
+      const stance = (p.sneaking || p.pace === 'sneak') ? 'sneak' : (p.moveSpeed > 5.2 || p.pace === 'dash') ? 'dash' : 'walk';
+      const cadence = stance === 'dash' ? 3.2 : stance === 'sneak' ? 1.55 : 2.35;
+      p.stepAcc = (p.stepAcc || 0) + dt * cadence;
+      if (p.stepAcc >= 1) {
+        p.stepAcc = 0;
+        if (p.isPlayer) sound.playFootstep(stance, null, !!p.insideHouse);
+        else if (p.mesh.position.distanceTo(player.mesh.position) < 25) sound.playFootstep(stance, p.mesh.position, !!p.insideHouse);
+      }
+    }
   } else {
+    p.stepAcc = 0.6;
     const breathe = Math.sin(t * 1.7 + p.animPhase) * 0.035;
     u.legs[0].rotation.x *= 0.85; u.legs[1].rotation.x *= 0.85;
     u.arms[0].rotation.x = breathe; u.arms[1].rotation.x = -breathe;
@@ -847,6 +866,65 @@ function setRecordOpen(on) {
 $('recordTab').onclick = () => setRecordOpen(!state.recordOpen);
 $('chatClose').onclick = () => setRecordOpen(false);
 
+// ---------- 設定（音量・視点感度・画質） ----------
+let appSettings = loadAudioSettings();
+function applyGraphicsQuality(q) {
+  appSettings.quality = q;
+  if (q === 'low') {
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = false;
+  } else if (q === 'medium') {
+    renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+    renderer.shadowMap.enabled = true;
+  } else {
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.shadowMap.enabled = true;
+  }
+  renderer.setSize(innerWidth, innerHeight);
+}
+function syncSettingsUi() {
+  appSettings = loadAudioSettings();
+  $('bgmVolRange').value = Math.round(appSettings.bgmVolume * 100);
+  $('bgmVolVal').textContent = `${Math.round(appSettings.bgmVolume * 100)}%`;
+  $('sfxVolRange').value = Math.round(appSettings.sfxVolume * 100);
+  $('sfxVolVal').textContent = `${Math.round(appSettings.sfxVolume * 100)}%`;
+  $('sensRange').value = Math.round(appSettings.mouseSensitivity * 100);
+  $('sensVal').textContent = `${appSettings.mouseSensitivity.toFixed(1)}x`;
+  $('qualitySelect').value = appSettings.quality;
+}
+function openSettings(on) {
+  if (on) syncSettingsUi();
+  $('settingsModal').style.display = on ? 'flex' : 'none';
+}
+$('settingsTab').onclick = () => { sound.unlock(); openSettings(true); };
+$('settingsClose').onclick = () => openSettings(false);
+$('settingsModal').addEventListener('click', (e) => { if (e.target === $('settingsModal')) openSettings(false); });
+$('bgmVolRange').addEventListener('input', (e) => {
+  sound.unlock();
+  const v = Number(e.target.value) / 100;
+  sound.setBgmVolume(v);
+  $('bgmVolVal').textContent = `${Math.round(v * 100)}%`;
+});
+$('sfxVolRange').addEventListener('input', (e) => {
+  sound.unlock();
+  const v = Number(e.target.value) / 100;
+  sound.setSfxVolume(v);
+  $('sfxVolVal').textContent = `${Math.round(v * 100)}%`;
+});
+$('sensRange').addEventListener('input', (e) => {
+  const v = Number(e.target.value) / 100;
+  appSettings = saveAudioSettings({ mouseSensitivity: v });
+  $('sensVal').textContent = `${v.toFixed(1)}x`;
+});
+$('qualitySelect').addEventListener('change', (e) => {
+  const q = e.target.value;
+  appSettings = saveAudioSettings({ quality: q });
+  applyGraphicsQuality(q);
+});
+applyGraphicsQuality(appSettings.quality);
+syncSettingsUi();
+['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => sound.unlock(), { passive: true }));
+
 // ---------- AI接続エラー履歴（コピペ用。キー値は絶対に含めない） ----------
 // メモリ内のみ保持し、リロードで消える（2026-12-14 ユーザー指示。古い履歴が残ると混乱するため）
 const aiErrors = [];
@@ -1149,6 +1227,7 @@ function showThinking(on) {
 // ---------- 役職カード提示 ----------
 function showRoleCard() {
   state.phase = 'card';
+  sound.setBgm('day');
   setPhase('役職カード');
   const partner = player.role === 'wolf' ? people.find((p) => p.role === 'wolf' && !p.isPlayer) : null;
   const front = $('cardFront');
@@ -1160,14 +1239,16 @@ function showRoleCard() {
     (partner ? `<div class="rolePartner">相方の人狼: ${partner.name}</div>` : '') +
     `<div class="roleWin">${ROLE_WIN[player.role]}</div>`;
   $('cardOverlay').style.display = 'flex';
-  for (const id of ['dialogue', 'hud', 'leftBottom', 'abilities', 'recordTab', 'hint', 'topBar', 'crosshair']) $(id).style.visibility = 'hidden';
+  for (const id of ['dialogue', 'hud', 'leftBottom', 'abilities', 'topRightBtns', 'hint', 'topBar', 'crosshair']) $(id).style.visibility = 'hidden';
   setRecordOpen(false);
   hud();
   let flipped = false;
   $('cardBtn').textContent = 'カードをめくる';
   $('cardBtn').onclick = () => {
+    sound.unlock();
     if (!flipped) {
       flipped = true;
+      sound.playCardFlip();
       $('deck').classList.add('riffle');
       setTimeout(() => { $('flipCard').classList.add('flipped'); }, 620);
       setTimeout(() => { $('deck').classList.remove('riffle'); }, 1150);
@@ -1175,7 +1256,7 @@ function showRoleCard() {
       say('役職カード', `あなたの役職は「${ROLE_JP[player.role]}」。`);
     } else {
       $('cardOverlay').style.display = 'none';
-      for (const id of ['dialogue', 'hud', 'leftBottom', 'abilities', 'recordTab', 'hint', 'topBar', 'crosshair']) $(id).style.visibility = 'visible';
+      for (const id of ['dialogue', 'hud', 'leftBottom', 'abilities', 'topRightBtns', 'hint', 'topBar', 'crosshair']) $(id).style.visibility = 'visible';
       intro();
     }
   };
@@ -1221,8 +1302,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; la
 addEventListener('pointerup', () => { dragging = false; });
 addEventListener('pointermove', (e) => {
   if (!dragging) return;
-  camYaw -= (e.clientX - lastX) * 0.005;
-  camPitch = Math.max(-0.85, Math.min(0.85, camPitch + (e.clientY - lastY) * 0.004));
+  const sens = appSettings.mouseSensitivity || 1.0;
+  camYaw -= (e.clientX - lastX) * 0.005 * sens;
+  camPitch = Math.max(-0.85, Math.min(0.85, camPitch + (e.clientY - lastY) * 0.004 * sens));
   lastX = e.clientX; lastY = e.clientY;
 });
 addEventListener('wheel', (e) => {
@@ -1365,6 +1447,7 @@ function checkWin() {
 function endGame(winner) {
   if (state.over) return;
   state.over = true; state.phase = 'end';
+  sound.setBgm(winner === 'village' ? 'victory_village' : 'victory_wolf');
   showThinking(false);
   $('nightTimer').style.display = 'none';
   setPhase(winner === 'village' ? '村の勝利' : '人狼の勝利');
@@ -1660,6 +1743,7 @@ function stopDiscussionTimer() {
 
 async function discussionRound() {
   state.phase = 'discussion'; setPhase(`${state.day}日目・昼の議論`);
+  sound.setBgm('discussion');
   startDiscussionTimer('discussion', DISCUSSION_TIME_LIMIT);
   gatherAtHall(); hud();
   say('公民館', '住民が公民館前に集まってきた。議論を始める。下の入力欄から何回でも発言できる。');
@@ -1707,6 +1791,7 @@ function votePhase() {
   button('棄権する', () => resolveVote(null));
 }
 function resolveVote(playerVote) {
+  sound.playVote();
   const tally = {};
   for (const [voter, target] of Object.entries(state.votes)) {
     if (people.find((p) => p.name === voter)?.alive) tally[target] = (tally[target] || 0) + 1;
@@ -1756,6 +1841,7 @@ function ringBell(ringer) {
   state.bellRung = true;
   state.bellTimer = 6; // 集合にかかる時間。済んだら緊急議論へ（固まらない）
   bellLight.intensity = 26;
+  sound.playBell(bellPos);
   const who = ringer.isPlayer ? 'あなた' : ringer.name;
   say('緊急の鐘', `${who}が鐘を鳴らした！ 村中に響き渡り、全員が起きて中央へ集まってくる。`);
   log('緊急の鐘', `${who}が鐘を鳴らした。全員が中央へ集まってくる。`);
@@ -1790,6 +1876,7 @@ function ringBell(ringer) {
 function startEmergencyDiscussion() {
   if (state.phase !== 'night' || state.over) return;
   state.phase = 'emergency';
+  sound.setBgm('discussion');
   $('nightTimer').style.display = 'none';
   setPhase(`${state.day}日目・緊急議論`);
   say('緊急議論', '全員が中央に集まった。今見たこと・聞いたことを話せ。発言は自由だ。');
@@ -1803,6 +1890,7 @@ function startEmergencyDiscussion() {
 }
 function startNight() {
   state.phase = 'night'; state.nightTimer = NIGHT_LENGTH; state.seerDone = false;
+  sound.setBgm('night');
   state.deathsTonight = []; state.playerHidden = false; state.bellRung = false; bellLight.intensity = 0;
   setBellRopeCut(false); state.struggle = null; updateStruggleUi(); state.aiFailed = false;
   state.guardTarget = null;
@@ -1811,7 +1899,7 @@ function startNight() {
   scene.fog.density = 0.075; moon.intensity = 0.05; hemi.intensity = 0.045;
   scene.background.set(0x03050c);
   setStreetLamps(false); // 村の明かりは一斉に消える
-  people.forEach((p) => setHouseLight(p, false));
+  people.forEach((p) => setHouseLight(p, false, true));
   setLantern(player, true, false); player.sneaking = false;
   people.filter((p) => p.alive && !p.isPlayer).forEach(assignNightBehavior);
   people.forEach((p) => {
@@ -2085,6 +2173,7 @@ function onAction() {
         .forEach((q) => button(`${q.name}を占う`, () => {
           if (state.seerDone) return;
           state.seerDone = true;
+          sound.playDivine();
           const result = q.role === 'wolf' ? '人狼だ' : '人狼ではない';
           player.knowledge.push(`${q.name}は${result}`);
           say('占い', `占い道具が示した。${q.name}は${result}。`);
@@ -2180,6 +2269,7 @@ function onRoleAction() {
 function shoot() {
   if (state.ammo <= 0) { say('銃', '弾がない。'); return; }
   state.ammo--; hud();
+  sound.playAttack('shot', player.mesh.position);
   const fwd = new THREE.Vector3(Math.sin(player.mesh.rotation.y), 0, Math.cos(player.mesh.rotation.y));
   const hit = people.filter((p) => p.alive && !p.isPlayer && !p.hidden).find((p) => {
     const to = p.mesh.position.clone().sub(player.mesh.position); const d = to.length();
@@ -2204,6 +2294,7 @@ function isBehind(attacker, victim) {
   return vf.dot(to) < -0.45;
 }
 function scream(victim) {
+  sound.playScream(victim.mesh.position);
   recordWitnesses(state.struggle ? state.struggle.attacker : victim, victim, '襲いかかる');
   soundEvent(victim.mesh.position, '悲鳴', 60);
   for (const w of people) {
@@ -2224,6 +2315,7 @@ function resolveAttack(attacker, victim, mode) {
     return true;
   }
   if (mode === 'silent') {
+    sound.playAttack('silent', attacker.mesh.position);
     // 叫び声なし・一撃。目撃は視界内の者だけ
     for (const w of people) {
       if (!w.alive || w === attacker || w === victim || w.isPlayer || w.insideHouse) continue;
@@ -2242,6 +2334,7 @@ function resolveAttack(attacker, victim, mode) {
     return true;
   }
   // 不完全な襲撃: 叫び＋抵抗連打
+  sound.playAttack(mode, attacker.mesh.position);
   state.struggle = {
     attacker, victim, mode,
     progress: 0,
@@ -2476,6 +2569,7 @@ function startDoorChatAsOccupant(owner, knocker) {
 }
 // ノック: 室内は誰か分からないまま開ける／無視を選ぶ
 function knockDoor(knocker, owner) {
+  sound.playKnock(doorFront(owner));
   soundEvent(doorFront(owner), 'ドアをノックする音', 20);
   const occupants = people.filter((q) => q.alive && q.insideHouse === owner);
   state.pendingKnocks.push({ knocker, owner, at: performance.now() / 1000, spoke: false });
@@ -2527,6 +2621,7 @@ function knockDoor(knocker, owner) {
 function breakWindow(attacker, owner) {
   if (owner.windowBroken) return false;
   setWindowBroken(owner, true);
+  sound.playGlassBreak(houseWorld(owner, 2.7, 0));
   soundEvent(houseWorld(owner, 2.7, 0), '窓ガラスが割れる音', 55);
   log('夜の出来事', 'どこかで窓ガラスが割れる音がした。');
   state.history.push(`${state.day}日目の夜、窓ガラスが割れる音が響いた。`);
@@ -2546,6 +2641,7 @@ function breakWindow(attacker, owner) {
 function cutBellRope(cutter) {
   if (state.bellRopeCut) return false;
   setBellRopeCut(true);
+  sound.playRopeCut();
   for (const w of people) {
     if (!w.alive || w.isPlayer || w === cutter || w.insideHouse) continue;
     if (w.mesh.position.distanceTo(bellPos) < sightRadius(w)) {
@@ -2775,6 +2871,7 @@ async function runMorningReflection() {
 function dawn() {
   state.day++;
   state.phase = 'morning';
+  sound.setBgm('day');
   // 夜に家の中にいた場合、朝に家から出られなくなる不具合の修正: ドアの外へ出す
   if (player.insideHouse) {
     const owner = player.insideHouse;
@@ -2796,8 +2893,8 @@ function dawn() {
     setWolfForm(p, false);
     p.hidden = false; p.insideHouse = null; p.mesh.visible = true;
     p.waypoints = []; p.targetPos = null;
-    setDoorOpen(p, false);
-    setHouseLight(p, true);
+    setDoorOpen(p, false, true);
+    setHouseLight(p, true, true);
     // 割れた窓は昼の間に直される（証拠は朝の議論で使うため、振り返り後に直す想定でここで修復）
     if (p.windowBroken) setWindowBroken(p, false);
   });
@@ -2833,6 +2930,7 @@ function dawn() {
 // ---------- 導入 ----------
 function intro() {
   state.phase = 'intro';
+  sound.setBgm('day');
   setPhase('1日目・夕方');
   hud();
   say('霧の村', `あなたは旅人。村に人狼が紛れ込んでいる。あなたの役職は「${ROLE_JP[player.role]}」。${ROLE_DESC[player.role]} 1日目は処刑投票を行わず、まず夜を迎える。`);
@@ -2849,6 +2947,7 @@ window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, 
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
   knockDoor, breakWindow, cutBellRope, resolveAttack, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
+  sound, openSettings,
   setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer };
 
 // ---------- ループ ----------
@@ -2889,6 +2988,7 @@ function animate() {
   }
   camera.position.copy(eye);
   camera.lookAt(eye.clone().add(fwd));
+  sound.updateListener(player.mesh.position, camYaw);
   // 一人称の手元明かり（自分の体は描かないので光源を目元に置く）
   eyeLight.position.copy(eye).addScaledVector(fwd, 0.6);
   eyeLight.intensity = state.phase === 'night' && player.lanternOn && !player.sleeping ? 7 : 0;

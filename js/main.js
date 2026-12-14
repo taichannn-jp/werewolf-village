@@ -1048,6 +1048,7 @@ function refreshGuide() {
     default:
       objective = ''; break;
   }
+  if (state.ghost) { objective = '幽霊として村を見守っている'; hint = 'WASD 移動 / Space 上昇 / Shift 下降'; }
   if (state.chatTarget) { objective = `${state.chatTarget.name}と話している。入力欄から発言する`; hint = '送信で発言 / 会話を終えるボタンで戻る'; }
   const key = objective + '|' + hint;
   if (key === lastGuide) return;
@@ -1088,7 +1089,7 @@ function abilityDefs() {
       { id: 'sneak', key: 'C', label: '忍び足', icon: 'sneak', active: player.sneaking },
     ];
     if (role === 'wolf') return [
-      { id: 'lunge', key: 'F', label: '飛びかかる', icon: 'lunge', cd: () => state.lungeCd, cdMax: LUNGE_CD,
+      { id: 'lunge', key: 'F', label: '飛びかかって襲う', icon: 'lunge', cd: () => state.lungeCd, cdMax: LUNGE_CD,
         disabled: !player.wolfForm, note: player.wolfForm ? '' : '狼の姿で' },
       { id: 'claw', key: '', label: '襲撃', icon: 'claw', cd: () => player.attackCd, cdMax: ATTACK_CD,
         disabled: !player.wolfForm || state.bellRung, note: state.bellRung ? '鐘の後は不可' : player.wolfForm ? '近づくと襲う' : '狼の姿で' },
@@ -1368,6 +1369,19 @@ function setGoalTarget(p, to) {
   p.targetPos = null;
 }
 function movePlayer(dt) {
+  if (state.ghost) {
+    // 幽霊: 実体なし。壁を抜け、Spaceで上昇・Shiftで下降、自由に見て回れる
+    if (state.chatTarget) return;
+    const f = (keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0);
+    const r = (keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0);
+    const up = (keys[' '] ? 1 : 0) - (keys['shift'] ? 1 : 0);
+    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
+    const sp = 9;
+    player.mesh.position.x += (-sin * f + cos * r) * sp * dt;
+    player.mesh.position.z += (-cos * f - sin * r) * sp * dt;
+    player.mesh.position.y = Math.max(0, Math.min(30, player.mesh.position.y + up * sp * dt));
+    return;
+  }
   if (!player.alive || state.over || state.chatTarget || player.sleeping
       || !['intro', 'night', 'morning'].includes(state.phase)) return;
   const f = (keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0);
@@ -1459,7 +1473,11 @@ function endGame(winner) {
 }
 function kill(p, cause) {
   if (!p.alive) return;
-  p.alive = false; p.hidden = false; p.mesh.visible = true;
+  p.alive = false;
+  if (p.isPlayer && !state.ghost) {
+    state.ghost = true;
+    setTimeout(() => say('――', 'あなたは死んだ。幽霊になった。WASDで動き回り、Spaceで浮き上がり、Shiftで沈む。壁も抜けられる。'), 600);
+  } p.hidden = false; p.mesh.visible = true;
   p.mesh.rotation.x = Math.PI / 2; p.mesh.position.y = 0.45;
   if (p.mesh.userData.label) p.mesh.userData.label.visible = false;
   setWolfForm(p, false);
@@ -1783,6 +1801,7 @@ function votePhase() {
   stopDiscussionLoop();
   state.phase = 'vote'; setPhase(`${state.day}日目・投票`);
   setChatInput(false, '村の記録'); setRecordOpen(false); refreshGuide();
+  if (state.ghost) { say('公民館', '投票の時間だ。幽霊は見守るだけ。'); setTimeout(() => resolveVote(null), 2500); return; }
   say('公民館', '投票の時間だ。処刑する相手を選べ。');
   controls('');
   for (const p of people.filter((q) => q.alive && !q.isPlayer)) {
@@ -2254,10 +2273,10 @@ function onRoleAction() {
       .map((q) => ({ q, d: q.mesh.position.distanceTo(player.mesh.position) }))
       .filter(({ q, d }) => d < 2.1 && q.insideHouse === player.insideHouse)
       .sort((a, b) => a.d - b.d)[0];
-    if (victim && player.attackCd <= 0 && !state.bellRung) {
+    if (victim && !state.bellRung) {
       resolveAttack(player, victim.q, 'lunge');
     } else {
-      say('飛びかかり', '闇の中を跳んだ。当たらなかった。');
+      say('襲撃', '飛びかかったが、当たらなかった。');
       soundEvent(player.mesh.position, '何かが跳ぶ音', 14);
     }
     return;
@@ -2346,7 +2365,7 @@ function resolveAttack(attacker, victim, mode) {
   say('襲撃', victim.isPlayer
     ? '人狼に捕まった！ スペースキーを連打して振りほどけ！'
     : attacker.isPlayer
-      ? `${victim.name}に飛びかかった。叫ばれた。Fキーを連打して仕留めろ。抵抗されれば逃げられる。`
+      ? `${victim.name}に飛びかかって襲った。叫ばれた。Fキーを連打して仕留めろ。抵抗されれば逃げられる。`
       : `${victim.name}の悲鳴が響いた！`);
   updateStruggleUi();
   return true;
@@ -2905,12 +2924,11 @@ function dawn() {
   gatherAtHall();
   const w = checkWin();
   if (w) { endGame(w); return; }
-  if (!player.alive) {
-    setPhase('あなたは死んだ');
-    say('――', 'あなたは死んだ。村の行く末を見守ることしかできない。');
-    controls(''); button('もう一度遊ぶ', () => location.reload());
-    state.phase = 'dead';
-    return;
+  if (!player.alive && !state.ghost) {
+    state.ghost = true;
+    player.mesh.visible = false;
+    say('――', 'あなたは死んだ。幽霊になった。WASDで動き回り、Spaceで浮き上がり、Shiftで沈む。壁も抜けられる。住民には干渉できない。');
+    log('――', '幽霊として村を見守る。');
   }
   const deaths = state.deathsTonight;
   if (deaths.length) {
@@ -2922,7 +2940,7 @@ function dawn() {
   }
   controls('');
   setChatInput(false, '村の記録');
-  button('公民館で議論を始める', discussionRound);
+  if (state.ghost) { setTimeout(discussionRound, 3000); } else button('公民館で議論を始める', discussionRound);
   runMorningReflection();
   hud(); refreshGuide();
 }

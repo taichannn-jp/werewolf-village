@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { generateDiscussion, generateReplies, generateDiscussionContinuation, generatePrivateReply, decideNightActions, generateReflections } from './ai.js';
 import { sound, loadAudioSettings, saveAudioSettings } from './audio.js';
+import { loadAllBlenderAssets, extractRigFromScene, tintCharacterMaterials, buildInstancedTrees } from './assets.js';
 
 // ---------- 住民 ----------
 const CAST = [
@@ -154,70 +155,91 @@ const roofTex = canvasTex((c, S) => {
 }, 4, 3);
 const ground = new THREE.Mesh(new THREE.CircleGeometry(70, 48), new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-const plaza = new THREE.Mesh(new THREE.CircleGeometry(13, 36), new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 1 }));
+let plaza = new THREE.Mesh(new THREE.CircleGeometry(13, 36), new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 1 }));
 plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.02; plaza.receiveShadow = true; scene.add(plaza);
 // 家へ続く小道
+const villagePaths = [];
 people.forEach((p, i) => {
   const ang = (i / people.length) * Math.PI * 2 + 0.35;
   const path = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 24), new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1 }));
   path.rotation.x = -Math.PI / 2; path.rotation.z = -ang;
   path.position.set(Math.sin(ang) * 19, 0.015, Math.cos(ang) * 19);
   path.receiveShadow = true; scene.add(path);
+  villagePaths.push(path);
 });
 
-function box(w, h, d, color, x, y, z, ry = 0, tex = null) {
+function box(w, h, d, color, x, y, z, ry = 0, tex = null, parent = scene) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial(tex ? { color, map: tex, roughness: 0.92 } : { color, roughness: 0.9 }));
-  m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; scene.add(m); return m;
+  m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
 }
-function roof(w, h, d, color, x, y, z, ry = 0) {
+function roof(w, h, d, color, x, y, z, ry = 0, parent = scene) {
   const m = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, h, 4), new THREE.MeshStandardMaterial({ color, map: roofTex, roughness: 0.95 }));
-  m.position.set(x, y, z); m.rotation.y = ry + Math.PI / 4; m.castShadow = true; scene.add(m); return m;
+  m.position.set(x, y, z); m.rotation.y = ry + Math.PI / 4; m.castShadow = true; parent.add(m); return m;
 }
 const streetLamps = [];
+let streetLampsOn = true;
 function lamp(x, z) {
-  box(0.14, 3.4, 0.14, 0x2a2a30, x, 1.7, z);
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  scene.add(group);
+  const post = box(0.14, 3.4, 0.14, 0x2a2a30, 0, 1.7, 0, 0, null, group);
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffd97a }));
-  bulb.position.set(x, 3.55, z); scene.add(bulb);
-  const l = new THREE.PointLight(0xffc46b, 14, 17, 1.8); l.position.set(x, 3.6, z); scene.add(l);
-  streetLamps.push({ bulb, light: l });
+  bulb.position.set(0, 3.55, 0); group.add(bulb);
+  const l = new THREE.PointLight(0xffc46b, 14, 17, 1.8); l.position.set(0, 3.6, 0); group.add(l);
+  streetLamps.push({ group, fallbackPost: post, bulb, light: l });
 }
 function setStreetLamps(on) {
-  for (const { bulb, light } of streetLamps) {
-    light.intensity = on ? 14 : 0;
-    bulb.material.color.set(on ? 0xffd97a : 0x2c2c30);
+  streetLampsOn = on;
+  for (const item of streetLamps) {
+    item.light.intensity = on ? 14 : 0;
+    if (item.bulb && item.bulb.material) {
+      item.bulb.material.color.set(on ? 0xffd97a : 0x2c2c30);
+      if (item.bulb.material.emissive) {
+        item.bulb.material.emissive.set(on ? 0xffc860 : 0x000000);
+        item.bulb.material.emissiveIntensity = on ? 1.5 : 0;
+      }
+    }
   }
 }
 
 // 公民館（中央）
 const hallPos = new THREE.Vector3(0, 0, -16);
-box(14, 5.5, 9, 0xb59a78, hallPos.x, 2.75, hallPos.z, 0, woodTex);
-roof(15, 3.6, 10, 0x4a3230, hallPos.x, 7.3, hallPos.z);
-box(2.2, 3.4, 0.3, 0x3a2a1c, hallPos.x, 1.7, hallPos.z + 4.6);
+const hallGroup = new THREE.Group();
+hallGroup.position.copy(hallPos);
+scene.add(hallGroup);
+box(14, 5.5, 9, 0xb59a78, 0, 2.75, 0, 0, woodTex, hallGroup);
+roof(15, 3.6, 10, 0x4a3230, 0, 7.3, 0, 0, hallGroup);
+box(2.2, 3.4, 0.3, 0x3a2a1c, 0, 1.7, 4.6, 0, null, hallGroup);
 for (const dx of [-4.5, 4.5]) {
-  const win = box(2.4, 1.8, 0.15, 0xffd97a, hallPos.x + dx, 3.1, hallPos.z + 4.55);
+  const win = box(2.4, 1.8, 0.15, 0xffd97a, dx, 3.1, 4.55, 0, null, hallGroup);
   win.material = new THREE.MeshBasicMaterial({ color: 0xffca6b });
 }
 lamp(-8, -9); lamp(8, -9); lamp(-8, 6); lamp(8, 6); lamp(-11, 11); lamp(11, 11);
 
 // 緊急の鐘（中央広場）。鳴らすと全員が起きて集まる
 const bellPos = new THREE.Vector3(0, 0, 1);
-box(0.28, 4.6, 0.28, 0x4a3626, bellPos.x - 1.1, 2.3, bellPos.z);
-box(0.28, 4.6, 0.28, 0x4a3626, bellPos.x + 1.1, 2.3, bellPos.z);
-box(3.0, 0.3, 0.4, 0x4a3626, bellPos.x, 4.6, bellPos.z);
-roof(3.6, 1.2, 1.6, 0x3e2f2c, bellPos.x, 5.4, bellPos.z);
+const bellGroup = new THREE.Group();
+bellGroup.position.copy(bellPos);
+scene.add(bellGroup);
+const bellFallbackGroup = new THREE.Group();
+bellGroup.add(bellFallbackGroup);
+box(0.28, 4.6, 0.28, 0x4a3626, -1.1, 2.3, 0, 0, null, bellFallbackGroup);
+box(0.28, 4.6, 0.28, 0x4a3626, 1.1, 2.3, 0, 0, null, bellFallbackGroup);
+box(3.0, 0.3, 0.4, 0x4a3626, 0, 4.6, 0, 0, null, bellFallbackGroup);
+roof(3.6, 1.2, 1.6, 0x3e2f2c, 0, 5.4, 0, 0, bellFallbackGroup);
 const bellMesh = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.25, 18), new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.35, metalness: 0.65 }));
-bellMesh.position.set(bellPos.x, 3.7, bellPos.z); bellMesh.castShadow = true; scene.add(bellMesh);
-const bellLight = new THREE.PointLight(0xffd97a, 0, 20, 1.8); bellLight.position.set(bellPos.x, 4, bellPos.z); scene.add(bellLight);
+bellMesh.position.set(0, 3.7, 0); bellMesh.castShadow = true; bellFallbackGroup.add(bellMesh);
+const bellLight = new THREE.PointLight(0xffd97a, 0, 20, 1.8); bellLight.position.set(0, 4, 0); bellGroup.add(bellLight);
 // 鐘の縄。人狼が切ると鳴らせなくなり、切れた縄が地面に落ちて近づくと視認できる
-const bellRope = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.6, 8), new THREE.MeshStandardMaterial({ color: 0xb59a68, roughness: 1 }));
-bellRope.position.set(bellPos.x + 0.55, 2.4, bellPos.z); bellRope.castShadow = true; scene.add(bellRope);
-const bellRopeCutMesh = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 8, 20), new THREE.MeshStandardMaterial({ color: 0x8a7448, roughness: 1 }));
-bellRopeCutMesh.rotation.x = Math.PI / 2; bellRopeCutMesh.position.set(bellPos.x + 0.7, 0.07, bellPos.z + 0.4);
-bellRopeCutMesh.visible = false; scene.add(bellRopeCutMesh);
+let bellRope = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.6, 8), new THREE.MeshStandardMaterial({ color: 0xb59a68, roughness: 1 }));
+bellRope.position.set(0.55, 2.4, 0); bellRope.castShadow = true; bellGroup.add(bellRope);
+let bellRopeCutMesh = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 8, 20), new THREE.MeshStandardMaterial({ color: 0x8a7448, roughness: 1 }));
+bellRopeCutMesh.rotation.x = Math.PI / 2; bellRopeCutMesh.position.set(0.7, 0.07, 0.4);
+bellRopeCutMesh.visible = false; bellGroup.add(bellRopeCutMesh);
 function setBellRopeCut(on) {
   state.bellRopeCut = on;
-  bellRope.visible = !on;
-  bellRopeCutMesh.visible = on;
+  if (bellRope) bellRope.visible = !on;
+  if (bellRopeCutMesh) bellRopeCutMesh.visible = on;
 }
 
 // 家々（住民ごと）。内装つき: 部屋・ベッド・照明スイッチ・ドア・窓。
@@ -243,17 +265,22 @@ people.forEach((p, i) => {
   const ry = Math.atan2(p.houseV.x, p.houseV.z);
   const g = new THREE.Group();
   g.position.copy(p.home); g.rotation.y = ry; scene.add(g);
+  p.houseGroup = g;
+  const fallbackG = new THREE.Group();
+  g.add(fallbackG);
+  p.houseFallbackGroup = fallbackG;
+  p.houseOccluders = [];
   const wallMat = new THREE.MeshStandardMaterial({ color: houseColors[i], map: plasterTex, roughness: 0.92 });
   const innerMat = new THREE.MeshStandardMaterial({ color: 0x9a8468, map: woodTex, roughness: 0.95 });
   const addBox = (w, h, d, mat, lx, ly, lz, occlude = true) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(lx, ly, lz); m.castShadow = true; m.receiveShadow = true; g.add(m);
-    if (occlude) occluders.push(m);
+    m.position.set(lx, ly, lz); m.castShadow = true; m.receiveShadow = true; fallbackG.add(m);
+    if (occlude) { occluders.push(m); p.houseOccluders.push(m); }
     return m;
   };
   // 床
   const floor = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.12, 4.6), new THREE.MeshStandardMaterial({ map: woodTex, color: 0x8a7050, roughness: 1 }));
-  floor.position.y = 0.06; floor.receiveShadow = true; g.add(floor);
+  floor.position.y = 0.06; floor.receiveShadow = true; fallbackG.add(floor);
   // 壁（ドア開口 b=+2.3 |a|<0.55、窓開口 a=+2.7 |b|<0.55 高さ1.2〜2.2）
   addBox(5.4, 3.6, 0.24, wallMat, 0, 1.8, -2.3);                    // 奥壁
   addBox(2.15, 3.6, 0.24, wallMat, -1.625, 1.8, 2.3);              // 前壁左
@@ -264,16 +291,16 @@ people.forEach((p, i) => {
   addBox(0.24, 3.6, 1.75, wallMat, 2.7, 1.8, 1.425);               // 右壁前
   addBox(0.24, 1.2, 1.1, wallMat, 2.7, 0.6, 0);                    // 窓下
   addBox(0.24, 1.4, 1.1, wallMat, 2.7, 2.9, 0);                    // 窓上
-  roof(6.2, 2.6, 5.4, 0x3e2f2c, x, 4.9, z, ry);
+  roof(6.2, 2.6, 5.4, 0x3e2f2c, 0, 4.9, 0, 0, fallbackG);
   // ドア（開閉アニメーション）
-  const doorPivot = new THREE.Group(); doorPivot.position.set(-0.55, 0, 2.3); g.add(doorPivot);
+  const doorPivot = new THREE.Group(); doorPivot.position.set(-0.55, 0, 2.3); fallbackG.add(doorPivot);
   const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 0.12), new THREE.MeshStandardMaterial({ map: woodTex, color: 0x5a4230, roughness: 0.9 }));
-  door.position.set(0.55, 1.15, 0); door.castShadow = true; doorPivot.add(door); occluders.push(door);
+  door.position.set(0.55, 1.15, 0); door.castShadow = true; doorPivot.add(door); occluders.push(door); p.houseOccluders.push(door);
   p.doorPivot = doorPivot;
   // 窓ガラス（割れると証拠として残る）
   const win = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.0, 1.1),
     new THREE.MeshStandardMaterial({ color: 0xffca6b, emissive: 0xffb84e, emissiveIntensity: 0.9, transparent: true, opacity: 0.85 }));
-  win.position.set(2.7, 1.7, 0); g.add(win); occluders.push(win);
+  win.position.set(2.7, 1.7, 0); fallbackG.add(win); occluders.push(win); p.houseOccluders.push(win);
   p.windowMesh = win;
   const shards = new THREE.Group();
   for (let k = 0; k < 7; k++) {
@@ -282,7 +309,7 @@ people.forEach((p, i) => {
     sh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
     shards.add(sh);
   }
-  shards.visible = false; g.add(shards); p.windowShards = shards;
+  shards.visible = false; fallbackG.add(shards); p.windowShards = shards;
   // 内装: ベッド・机（占い道具）・照明スイッチ・室内灯
   const bed = addBox(1.1, 0.45, 2.2, innerMat, -1.9, 0.35, -1.0, false);
   addBox(1.0, 0.18, 2.0, new THREE.MeshStandardMaterial({ color: 0x7a8aa8, roughness: 1 }), -1.9, 0.62, -1.0, false);
@@ -292,7 +319,7 @@ people.forEach((p, i) => {
   addBox(0.12, 0.78, 0.12, innerMat, 2.15, 0.39, -2.0, false);
   const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16),
     new THREE.MeshStandardMaterial({ color: 0x8a6ae8, emissive: 0x4a2a9a, emissiveIntensity: 0.7, roughness: 0.25 }));
-  orb.position.set(1.5, 1.08, -1.7); g.add(orb);
+  orb.position.set(1.5, 1.08, -1.7); fallbackG.add(orb);
   const sw = addBox(0.22, 0.3, 0.08, new THREE.MeshStandardMaterial({ color: 0xf2ecdc, roughness: 0.6 }), 0.85, 1.5, 2.12, false);
   p.bedLocal = { a: -1.9, b: -1.0 };
   p.tableLocal = { a: 1.5, b: -1.7 };
@@ -328,12 +355,16 @@ function setDoorOpen(owner, on, silent = false) {
 }
 
 // 木
+const treeFallbackGroup = new THREE.Group();
+scene.add(treeFallbackGroup);
+const treePlacements = [];
 for (let i = 0; i < 90; i++) {
   const ang = Math.random() * Math.PI * 2, r = 44 + Math.random() * 26;
   const x = Math.sin(ang) * r, z = Math.cos(ang) * r;
-  box(0.35, 2.4, 0.35, 0x3a2c20, x, 1.2, z);
+  treePlacements.push({ x, z, ry: Math.random() * Math.PI * 2, scale: 0.88 + Math.random() * 0.4, kind: i % 3 === 0 ? 'oak' : 'pine' });
+  box(0.35, 2.4, 0.35, 0x3a2c20, x, 1.2, z, 0, null, treeFallbackGroup);
   const c = new THREE.Mesh(new THREE.ConeGeometry(1.7 + Math.random(), 4.6, 8), new THREE.MeshStandardMaterial({ color: 0x1e3324, roughness: 1 }));
-  c.position.set(x, 4.4, z); c.castShadow = true; scene.add(c);
+  c.position.set(x, 4.4, z); c.castShadow = true; treeFallbackGroup.add(c);
 }
 
 // ---------- キャラクター（手足つき） ----------
@@ -353,16 +384,18 @@ function limb(r, len, color) {
 }
 function makePerson(p) {
   const g = new THREE.Group();
+  const fallbackBody = new THREE.Group();
+  g.add(fallbackBody);
   const dark = new THREE.Color(p.color).multiplyScalar(0.55).getHex();
   // 胴
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.44, 0.92, 14), new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8 }));
-  torso.position.y = 1.38; torso.castShadow = true; g.add(torso);
+  torso.position.y = 1.38; torso.castShadow = true; fallbackBody.add(torso);
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.14, 14), new THREE.MeshStandardMaterial({ color: 0x33241a, roughness: 0.9 }));
-  belt.position.y = 0.96; g.add(belt);
+  belt.position.y = 0.96; fallbackBody.add(belt);
   const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.4, 14, 10), new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8 }));
-  shoulders.scale.set(1.25, 0.62, 0.85); shoulders.position.y = 1.8; shoulders.castShadow = true; g.add(shoulders);
+  shoulders.scale.set(1.25, 0.62, 0.85); shoulders.position.y = 1.8; shoulders.castShadow = true; fallbackBody.add(shoulders);
   // 頭
-  const headG = new THREE.Group(); headG.position.y = 2.12; g.add(headG);
+  const headG = new THREE.Group(); headG.position.y = 2.12; fallbackBody.add(headG);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 18, 18), new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.7 }));
   head.castShadow = true; headG.add(head);
   const hair = new THREE.Mesh(new THREE.SphereGeometry(0.355, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), new THREE.MeshStandardMaterial({ color: p.hair, roughness: 1 }));
@@ -374,7 +407,7 @@ function makePerson(p) {
   // 腕（肩ピボット）
   const arms = [];
   for (const side of [-1, 1]) {
-    const sh = new THREE.Group(); sh.position.set(side * 0.5, 1.78, 0); g.add(sh);
+    const sh = new THREE.Group(); sh.position.set(side * 0.5, 1.78, 0); fallbackBody.add(sh);
     const upper = limb(0.13, 0.42, p.color); upper.position.y = -0.3; sh.add(upper);
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.7 }));
     hand.position.y = -0.66; hand.castShadow = true; sh.add(hand);
@@ -384,7 +417,7 @@ function makePerson(p) {
   // 脚（股関節ピボット）
   const legs = [];
   for (const side of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(side * 0.2, 0.94, 0); g.add(hip);
+    const hip = new THREE.Group(); hip.position.set(side * 0.2, 0.94, 0); fallbackBody.add(hip);
     const leg = limb(0.155, 0.48, dark); leg.position.y = -0.36; hip.add(leg);
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.13, 0.36), new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.9 }));
     shoe.position.set(0, -0.82, 0.07); shoe.castShadow = true; hip.add(shoe);
@@ -415,21 +448,21 @@ function makePerson(p) {
   const snout = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.58, 8), new THREE.MeshStandardMaterial({ color: 0x4a4a55 }));
   snout.rotation.x = Math.PI / 2; snout.position.set(0, -0.08, 0.44); snout.visible = false; headG.add(snout);
   const tail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.95, 8), new THREE.MeshStandardMaterial({ color: 0x3a3a44 }));
-  tail.rotation.x = -2.2; tail.position.set(0, 1.05, -0.5); tail.visible = false; g.add(tail);
+  tail.rotation.x = -2.2; tail.position.set(0, 1.05, -0.5); tail.visible = false; fallbackBody.add(tail);
   const claws = [];
   for (const arm of arms) {
     const claw = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 6), new THREE.MeshStandardMaterial({ color: 0xd8d8e0 }));
     claw.rotation.x = Math.PI; claw.position.set(0, -0.85, 0.05); claw.visible = false; arm.add(claw); claws.push(claw);
   }
   wolfParts.userData = { ...wolfParts.userData, snout, tail, claws };
-  g.add(wolfParts);
+  fallbackBody.add(wolfParts);
   // 名札（プレイヤー本人には付けない）
   let label = null;
   if (!p.isPlayer) {
     label = nameSprite(p.name);
     label.position.y = 2.85; g.add(label);
   }
-  g.userData = { torso, headG, arms, legs, wolfParts, label, shoulders, lantern, flame, lanternLight };
+  g.userData = { torso, headG, arms, legs, wolfParts, label, shoulders, shouldersBaseY: 1.8, lantern, flame, lanternLight, fallbackBody };
   scene.add(g);
   p.mesh = g;
   p.prevPos = g.position.clone();
@@ -445,13 +478,209 @@ people.forEach((p) => { p.prevPos.copy(p.mesh.position); });
 
 function setWolfForm(p, on) {
   p.wolfForm = on;
-  const w = p.mesh.userData.wolfParts.userData;
+  const u = p.mesh.userData;
+  if (u.humanRig && u.wolfRig) {
+    u.humanRig.root.visible = !on;
+    u.wolfRig.root.visible = on;
+    const active = on ? u.wolfRig : u.humanRig;
+    u.torso = active.torso;
+    u.shoulders = active.shoulders;
+    u.shouldersBaseY = active.shouldersBaseY;
+    u.headG = active.headG;
+    u.arms = active.arms;
+    u.legs = active.legs;
+    u.torso.rotation.x = on ? 0.16 : 0;
+    return;
+  }
+  const w = u.wolfParts.userData;
   Object.values(w).forEach((v) => {
     if (Array.isArray(v)) v.forEach((m) => { m.visible = on; });
     else if (v && v.isMesh) v.visible = on;
   });
-  p.mesh.userData.torso.rotation.x = on ? 0.16 : 0;
+  u.torso.rotation.x = on ? 0.16 : 0;
 }
+
+// ---------- Blender GLB アセット読み込み（失敗時は箱組みフォールバックを維持） ----------
+const CHAR_ARCHETYPE = {
+  'あなた': 'char_male_slim',
+  'ゲンゾウ': 'char_male_sturdy',
+  'ミサキ': 'char_female_slim',
+  'タクミ': 'char_male_sturdy',
+  'ユキエ': 'char_female_dress',
+  'ソウタ': 'char_male_slim',
+  'カエデ': 'char_female_dress',
+  'ジン': 'char_male_sturdy',
+  'ハナ': 'char_female_slim',
+};
+const assetsReady = (async () => {
+  try {
+    const { assets, textures } = await loadAllBlenderAssets();
+    // 地面・小道テクスチャ強化
+    if (textures.grass_albedo) {
+      textures.grass_albedo.repeat.set(28, 28);
+      ground.material.map = textures.grass_albedo;
+      if (textures.grass_normal) { textures.grass_normal.repeat.set(28, 28); ground.material.normalMap = textures.grass_normal; }
+      ground.material.needsUpdate = true;
+    }
+    if (textures.dirt_albedo) {
+      textures.dirt_albedo.repeat.set(2, 12);
+      for (const vp of villagePaths) {
+        vp.material.map = textures.dirt_albedo;
+        if (textures.dirt_normal) { textures.dirt_normal.repeat.set(2, 12); vp.material.normalMap = textures.dirt_normal; }
+        vp.material.needsUpdate = true;
+      }
+    }
+    // 広場
+    if (assets.plaza) {
+      scene.remove(plaza);
+      plaza = assets.plaza.clone(true);
+      scene.add(plaza);
+    }
+    // 公民館
+    if (assets.town_hall) {
+      hallGroup.clear();
+      hallGroup.add(assets.town_hall.clone(true));
+    }
+    // 緊急の鐘
+    if (assets.emergency_bell) {
+      const bellModel = assets.emergency_bell.clone(true);
+      const rIntact = bellModel.getObjectByName('Bell_Rope');
+      const rCut = bellModel.getObjectByName('Bell_RopeCut');
+      bellGroup.remove(bellFallbackGroup);
+      if (bellRope && bellRope.parent === bellGroup) bellGroup.remove(bellRope);
+      if (bellRopeCutMesh && bellRopeCutMesh.parent === bellGroup) bellGroup.remove(bellRopeCutMesh);
+      bellGroup.add(bellModel);
+      if (rIntact) bellRope = rIntact;
+      if (rCut) bellRopeCutMesh = rCut;
+      setBellRopeCut(state.bellRopeCut);
+    }
+    // 街灯
+    if (assets.street_lamp) {
+      for (const item of streetLamps) {
+        const lm = assets.street_lamp.clone(true);
+        const bulbObj = lm.getObjectByName('Lamp_Bulb');
+        if (bulbObj && bulbObj.material) bulbObj.material = bulbObj.material.clone();
+        item.group.remove(item.fallbackPost);
+        item.group.remove(item.bulb);
+        item.group.add(lm);
+        if (bulbObj) item.bulb = bulbObj;
+      }
+      setStreetLamps(streetLampsOn);
+    }
+    // 木（InstancedMesh）
+    if (assets.tree_pine || assets.tree_oak) {
+      scene.remove(treeFallbackGroup);
+      scene.add(buildInstancedTrees(assets.tree_pine, assets.tree_oak, treePlacements));
+    }
+    // 家々（内装・ドア・窓・壁オクルージョンを維持）
+    if (assets.house) {
+      people.forEach((p, i) => {
+        const hRoot = assets.house.clone(true);
+        const wallsNode = hRoot.getObjectByName('House_Walls');
+        const doorPivotNode = hRoot.getObjectByName('House_DoorPivot');
+        const doorNode = hRoot.getObjectByName('House_Door');
+        const winNode = hRoot.getObjectByName('House_WindowGlass');
+        const shardsNode = hRoot.getObjectByName('House_WindowShards');
+        if (!wallsNode || !doorPivotNode || !winNode) return;
+        // 壁の漆喰のみ個別色味でティント
+        const houseTint = new THREE.Color(houseColors[i]).lerp(new THREE.Color(0xffffff), 0.42);
+        wallsNode.traverse((c) => {
+          if (!c.isMesh) return;
+          const mats = Array.isArray(c.material) ? c.material : [c.material];
+          const next = mats.map((m) => {
+            if (m && m.name && m.name.includes('Mat_Plaster')) {
+              const cm = m.clone(); cm.color.copy(houseTint); return cm;
+            }
+            return m;
+          });
+          c.material = Array.isArray(c.material) ? next : next[0];
+        });
+        // 窓ガラスは家ごとに独立マテリアル
+        let winMesh = winNode.isMesh ? winNode : null;
+        if (!winMesh) winNode.traverse((c) => { if (!winMesh && c.isMesh) winMesh = c; });
+        if (winMesh && winMesh.material) {
+          winMesh.material = winMesh.material.clone();
+          winMesh.material.transparent = true;
+        }
+        // 旧フォールバックを除去・オクルージョン更新
+        p.houseGroup.remove(p.houseFallbackGroup);
+        for (const oldM of p.houseOccluders) {
+          const idx = occluders.indexOf(oldM);
+          if (idx >= 0) occluders.splice(idx, 1);
+        }
+        p.houseOccluders = [];
+        const pushOcc = (node) => {
+          if (!node) return;
+          node.traverse((c) => { if (c.isMesh) { occluders.push(c); p.houseOccluders.push(c); } });
+        };
+        pushOcc(wallsNode); pushOcc(doorNode || doorPivotNode); pushOcc(winMesh);
+        p.houseGroup.add(hRoot);
+        p.doorPivot = doorPivotNode;
+        p.windowMesh = winMesh || winNode;
+        if (shardsNode) p.windowShards = shardsNode;
+        // 現在のドア・窓・照明状態を再反映
+        setHouseLight(p, p.houseLight, true);
+        setWindowBroken(p, p.windowBroken);
+        setDoorOpen(p, p.doorOpen, true);
+        if (p.doorBroken && p.doorPivot) p.doorPivot.rotation.z = 0.5;
+      });
+    }
+    // 人物・狼
+    for (const p of people) {
+      const arch = CHAR_ARCHETYPE[p.name] || 'char_male_slim';
+      const charSrc = assets[arch] || assets.char_male_slim;
+      if (!charSrc) continue;
+      const humanRig = extractRigFromScene(charSrc);
+      if (!humanRig) continue;
+      tintCharacterMaterials(humanRig.root, p.color, p.hair);
+      const wolfRig = assets.werewolf ? extractRigFromScene(assets.werewolf) : null;
+      const u = p.mesh.userData;
+      humanRig.arms[0].add(u.lantern);
+      u.lantern.position.set(0, -0.78, 0.16);
+      p.mesh.remove(u.fallbackBody);
+      p.mesh.add(humanRig.root);
+      u.humanRig = humanRig;
+      if (wolfRig) {
+        p.mesh.add(wolfRig.root);
+        u.wolfRig = wolfRig;
+      }
+      setWolfForm(p, !!p.wolfForm);
+    }
+    // 村の小物（井戸・ベンチ・樽・木箱・薪・柵）
+    const propsGroup = new THREE.Group();
+    propsGroup.name = 'VillageProps';
+    scene.add(propsGroup);
+    const placeProp = (src, x, z, ry = 0, s = 1) => {
+      if (!src) return;
+      const m = src.clone(true);
+      m.position.set(x, 0, z); m.rotation.y = ry; m.scale.setScalar(s);
+      propsGroup.add(m);
+    };
+    placeProp(assets.well, -9.2, 1.8, 0.4);
+    placeProp(assets.bench, -4.8, -10.6, 0);
+    placeProp(assets.bench, 4.8, -10.6, 0);
+    placeProp(assets.barrel, -7.8, -13.2, 0.2);
+    placeProp(assets.barrel, -8.5, -12.6, 0.8);
+    placeProp(assets.crate, 7.9, -13.2, -0.15);
+    placeProp(assets.crate, 8.6, -12.3, 0.35);
+    people.forEach((p, i) => {
+      const ang = (i / people.length) * Math.PI * 2 + 0.35;
+      const ry = Math.atan2(p.houseV.x, p.houseV.z);
+      if (i % 2 === 0) {
+        const fwPos = houseWorld(p, -3.35, 0.4);
+        placeProp(assets.firewood, fwPos.x, fwPos.z, ry + Math.PI / 2);
+      } else {
+        const brPos = houseWorld(p, -3.3, -1.6);
+        placeProp(assets.barrel, brPos.x, brPos.z, ry);
+      }
+      // 村外周の柵（家々の間）
+      const fAng = ang + Math.PI / people.length;
+      placeProp(assets.fence, Math.sin(fAng) * 37, Math.cos(fAng) * 37, fAng);
+    });
+  } catch (err) {
+    console.warn('[assets] Using box fallback:', err?.message || err);
+  }
+})();
 
 // ---------- 明かり・視界・足音 ----------
 function sightRadius(p) {
@@ -565,7 +794,7 @@ function animatePerson(p, dt, t) {
     const breathe = Math.sin(t * 1.7 + p.animPhase) * 0.035;
     u.legs[0].rotation.x *= 0.85; u.legs[1].rotation.x *= 0.85;
     u.arms[0].rotation.x = breathe; u.arms[1].rotation.x = -breathe;
-    u.shoulders.position.y = 1.8 + breathe * 0.5;
+    u.shoulders.position.y = (u.shouldersBaseY ?? 1.8) + breathe * 0.5;
     p.mesh.position.y *= 0.8;
     u.headG.rotation.y = Math.sin(t * 0.45 + p.animPhase * 2) * 0.22;
   }
@@ -3156,9 +3385,62 @@ function overlayDiv(id, html) {
 }
 const MENU_CSS = 'position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(4,6,12,.72);backdrop-filter:blur(4px);color:#f2ecdc;font-family:sans-serif;text-align:center;padding:20px';
 const MENU_BTN = 'min-width:260px;padding:14px 22px;font-size:17px;border-radius:10px;border:1px solid rgba(255,217,122,.5);background:rgba(20,26,40,.92);color:#f2ecdc;cursor:pointer';
+const PROLOGUE_CLIPS = [
+  {
+    src: './assets/prologue/prologue1-web.mp4',
+    subs: [
+      { at: 0, text: '山あいの小さな村。霧が濃く、夜は明かりの範囲しか見えない。' },
+      { at: 5, text: '人々は明かりを頼りに暮らし、夜の闇に怯えていた。' },
+    ],
+  },
+  {
+    src: './assets/prologue/prologue2-web.mp4',
+    subs: [
+      { at: 0, text: '住民は9人。昼は公民館で議論し、夜は各自の家へ帰る。' },
+      { at: 5, text: '占い師は夜、自分の家に籠って占う。結果は確かだが、名乗る者が本物とは限らない。' },
+    ],
+  },
+  {
+    src: './assets/prologue/prologue3-web.mp4',
+    subs: [
+      { at: 0, text: '数日前から、家畜が襲われるようになった。人の仕業ではない、という噂が流れている。' },
+      { at: 5, text: '人狼が、この村に紛れ込んでいる。あなたは旅人として村に着いた。' },
+    ],
+  },
+];
+const _prologuePreload = new Map();
+// Published build ships clips as <name>.mp4.b64 (text-only push path);
+// locally the plain .mp4 is used as fallback.
+const _prologueUrlCache = new Map();
+function resolvePrologueUrl(src) {
+  if (_prologueUrlCache.has(src)) return _prologueUrlCache.get(src);
+  const p = (async () => {
+    try {
+      const res = await fetch(`${src}.b64`);
+      if (res.ok) {
+        const bin = atob((await res.text()).trim());
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
+      }
+    } catch (_) { /* fall back to plain mp4 */ }
+    return src;
+  })();
+  _prologueUrlCache.set(src, p);
+  return p;
+}
+function preloadPrologueClip(src) {
+  if (!src || _prologuePreload.has(src)) return;
+  const v = document.createElement('video');
+  v.preload = 'auto';
+  v.muted = true;
+  _prologuePreload.set(src, v);
+  resolvePrologueUrl(src).then((url) => { v.src = url; }).catch(() => {});
+}
 function showMenu() {
   state.phase = 'menu';
   sound.setBgm('day');
+  preloadPrologueClip(PROLOGUE_CLIPS[0].src);
   const el = overlayDiv('titleMenu', `
     <div style="font-size:15px;letter-spacing:.35em;color:#ffd97a">霧の村</div>
     <div style="font-size:42px;font-weight:700">人狼の村</div>
@@ -3192,7 +3474,7 @@ function showMultiMenu(el) {
   $('multiHost').onclick = () => start(true);
   $('multiJoin').onclick = () => start(false);
 }
-function playPrologue(done) {
+function playPrologue3D(done) {
   state.phase = 'prologue';
   const seerP = people.find((q) => q.role === 'seer') || people[1];
   const wolfP = people.find((q) => q.role === 'wolf') || people[2];
@@ -3220,6 +3502,92 @@ function playPrologue(done) {
   el.onclick = next;
   $('prologueSkip').onclick = (e) => { e.stopPropagation(); finish(); };
   next();
+}
+function playPrologue(done, opts = {}) {
+  state.phase = 'prologue';
+  if (opts.force3d) { playPrologue3D(done); return; }
+  const clips = opts.clips || PROLOGUE_CLIPS;
+  const el = overlayDiv('prologueUi', `
+    <video id="prologueVideo" playsinline preload="auto" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000"></video>
+    <div id="prologueText" style="position:fixed;left:50%;bottom:9%;transform:translateX(-50%);max-width:760px;width:92vw;padding:16px 22px;background:rgba(4,6,12,.78);border-radius:12px;font-size:19px;line-height:1.8;color:#f2ecdc;text-align:center;z-index:2;pointer-events:none"></div>
+    <div style="position:fixed;left:18px;bottom:22px;font-size:12px;color:rgba(242,236,220,.65);z-index:2;pointer-events:none">クリックで次へ</div>
+    <button id="prologueSkip" style="position:fixed;right:18px;bottom:18px;padding:10px 18px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:rgba(10,14,24,.8);color:#f2ecdc;cursor:pointer;z-index:3">スキップ</button>`);
+  el.style.cssText = 'position:fixed;inset:0;z-index:85;background:#000;cursor:pointer';
+  const vid = $('prologueVideo');
+  state.prologueVideo = true;
+  let finished = false, idx = 0, loadTimer = null, stallTimer = null;
+  sound.setBgm('none');
+  const cleanupVideo = () => {
+    clearTimeout(loadTimer); clearTimeout(stallTimer);
+    if (!vid) return;
+    vid.onended = vid.onerror = vid.ontimeupdate = vid.oncanplay = null;
+    try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
+  };
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    state.prologueVideo = false;
+    cleanupVideo();
+    state.cutCam = null;
+    el.style.display = 'none';
+    done();
+  };
+  const fallback3d = (why) => { console.warn('[prologue] fallback3d', why || '');
+    if (finished) return;
+    finished = true;
+    state.prologueVideo = false;
+    cleanupVideo();
+    playPrologue3D(done);
+  };
+  const playClip = (nextIdx) => {
+    if (finished) return;
+    if (nextIdx >= clips.length) { finish(); return; }
+    idx = nextIdx + 1;
+    const clip = clips[nextIdx];
+    const nextClip = clips[nextIdx + 1];
+    if (nextClip) preloadPrologueClip(nextClip.src);
+    clearTimeout(loadTimer); clearTimeout(stallTimer);
+    const box = $('prologueText');
+    if (box) box.textContent = clip.subs[0]?.text || '';
+    const vol = Math.max(0, Math.min(1, sound.settings?.bgmVolume ?? 0.55));
+    vid.volume = vol;
+    vid.muted = vol === 0;
+    vid.oncanplay = () => { clearTimeout(loadTimer); };
+    vid.onerror = () => { fallback3d('video-error '+(vid.error?vid.error.code:'')); };
+    vid.ontimeupdate = () => {
+      const t = vid.currentTime || 0;
+      let txt = clip.subs[0]?.text || '';
+      for (const s of clip.subs) if (t >= s.at) txt = s.text;
+      const b = $('prologueText');
+      if (b && b.textContent !== txt) b.textContent = txt;
+    };
+    vid.onended = () => playClip(idx);
+    loadTimer = setTimeout(() => { if (!finished && vid.readyState < 2) fallback3d('load-timeout rs='+vid.readyState); }, 12000);
+    stallTimer = setTimeout(() => { if (!finished && idx === nextIdx + 1) playClip(idx); }, 15000);
+    resolvePrologueUrl(clip.src).then((url) => {
+      if (finished || idx !== nextIdx + 1) return;
+      vid.src = url;
+      startPlayback();
+    }).catch(() => { if (!finished) fallback3d(); });
+    const startPlayback = () => {
+    const p = vid.play();
+    if (p && p.catch) {
+      p.catch((err) => {
+        if (finished) return;
+        if (!vid.muted && err && (err.name === 'NotAllowedError' || String(err).includes('NotAllowedError'))) {
+          vid.muted = true;
+          const p2 = vid.play();
+          if (p2 && p2.catch) p2.catch((e2) => fallback3d('muted-play-reject '+(e2&&e2.name)));
+        } else {
+          fallback3d('play-reject '+(err&&err.name));
+        }
+      });
+    }
+    };
+  };
+  el.onclick = () => playClip(idx);
+  $('prologueSkip').onclick = (e) => { e.stopPropagation(); finish(); };
+  playClip(0);
 }
 
 // ---------- 決着シーンと真相リプレイ ----------
@@ -3324,7 +3692,7 @@ window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, 
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
-  sound, openSettings,
+  sound, openSettings, assetsReady, playPrologue,
   setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer };
 
 // ---------- ループ ----------
@@ -3376,7 +3744,7 @@ function animate() {
   // 一人称の手元明かり（自分の体は描かないので光源を目元に置く）
   eyeLight.position.copy(eye).addScaledVector(fwd, 0.6);
   eyeLight.intensity = state.phase === 'night' && player.lanternOn && !player.sleeping ? 7 : 0;
-  renderer.render(scene, camera);
+  if (!state.prologueVideo) renderer.render(scene, camera);
 }
 animate();
 addEventListener('resize', () => {

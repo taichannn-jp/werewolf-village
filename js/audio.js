@@ -535,35 +535,58 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    // 悲鳴は村中に響く。距離で消えず、遠くても方向が分かる音量を確保する
+    // （2026-12-15: 実際に叫び声が上がるように、という指摘で増強）。
     const grp = ctx.createGain();
-    const out = pos ? this.connectSpatial(grp, pos, 65, 0.48) : (() => { const g = ctx.createGain(); g.gain.value = 0.48; grp.connect(g); g.connect(this.sfxGain); return g; })();
-    if (!out) return;
+    let out = pos ? this.connectSpatial(grp, pos, 90, 1.15) : null;
+    if (!out) {
+      const g = ctx.createGain(); g.gain.value = 0.32;
+      grp.connect(g); g.connect(this.sfxGain); out = g;
+    } else if (out.gain.value < 0.3) out.gain.value = 0.3;
 
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.linearRampToValueAtTime(920, now + 0.12);
-    osc.frequency.exponentialRampToValueAtTime(390, now + 0.85);
-
-    // Vibrato
-    const vib = ctx.createOscillator();
-    const vibG = ctx.createGain();
-    vib.frequency.value = 26; vibG.gain.value = 28;
-    vib.connect(vibG); vibG.connect(osc.frequency);
-
-    // Vocal formants
-    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 1100; f1.Q.value = 3.5;
-    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 2400; f2.Q.value = 4.0;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.7, now + 0.05);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
-
-    osc.connect(f1); osc.connect(f2);
-    f1.connect(g); f2.connect(g);
-    g.connect(grp);
-    osc.start(now); vib.start(now);
-    osc.stop(now + 0.95); vib.stop(now + 0.95);
+    // 声帯（ノコギリ波）＋息のノイズを、フォルマント2つに通して「ああっ」という叫びにする。
+    // 2回叫ぶ: 短い悲鳴 → 少し置いて長い悲鳴。
+    const burst = (t0, dur, f0, fPeak, fEnd, vol) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f0, t0);
+      osc.frequency.linearRampToValueAtTime(fPeak, t0 + dur * 0.18);
+      osc.frequency.exponentialRampToValueAtTime(fEnd, t0 + dur);
+      const vib = ctx.createOscillator();
+      const vibG = ctx.createGain();
+      vib.frequency.value = 24; vibG.gain.value = 34;
+      vib.connect(vibG); vibG.connect(osc.frequency);
+      const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.Q.value = 2.2;
+      f1.frequency.setValueAtTime(750, t0);
+      f1.frequency.linearRampToValueAtTime(1150, t0 + dur * 0.25);
+      f1.frequency.linearRampToValueAtTime(620, t0 + dur);
+      const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 3.0;
+      f2.frequency.setValueAtTime(2100, t0);
+      f2.frequency.linearRampToValueAtTime(2900, t0 + dur * 0.25);
+      f2.frequency.linearRampToValueAtTime(1700, t0 + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.04);
+      g.gain.setValueAtTime(vol * 0.85, t0 + dur * 0.55);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(f1); osc.connect(f2);
+      f1.connect(g); f2.connect(g);
+      g.connect(grp);
+      osc.start(t0); vib.start(t0);
+      osc.stop(t0 + dur + 0.05); vib.stop(t0 + dur + 0.05);
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource(); src.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.8;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.001, t0);
+        ng.gain.linearRampToValueAtTime(vol * 0.22, t0 + 0.05);
+        ng.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+        src.connect(bp); bp.connect(ng); ng.connect(grp);
+        src.start(t0, Math.random(), dur + 0.05);
+      }
+    };
+    burst(now, 0.55, 640, 1080, 520, 0.95);
+    burst(now + 0.62, 1.05, 580, 980, 340, 0.85);
   }
 
   playAttack(mode = 'lunge', pos = null) {

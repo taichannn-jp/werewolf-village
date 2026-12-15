@@ -1910,7 +1910,10 @@ function closePrivateChat() {
   state.chatTarget = null;
   setChatInput(false, '村の記録');
   controls('');
-  if (state.phase === 'intro') { button('1日目の夜を迎える', startNight); }
+  // 会話で上書きされた進行ボタンを、場面に応じて必ず戻す
+  // （朝に話しかけると「公民館で議論を始める」が消えたままになるバグ、2026-12-15）
+  if (state.phase === 'intro') button('1日目の夜を迎える', startNight);
+  else if (state.phase === 'morning' && !state.ghost && !state.over) button('公民館で議論を始める', discussionRound);
   say('会話', '会話を終えた。');
   refreshGuide();
 }

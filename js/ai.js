@@ -8,7 +8,7 @@ const API_KEYS = (Array.isArray(config.GEMINI_API_KEYS) && config.GEMINI_API_KEY
 const GEMINI_MODEL = config.GEMINI_MODEL;
 let keyIndex = 0;
 
-const MODELS = [GEMINI_MODEL, 'gemini-3.5-flash-lite'].filter(Boolean);
+const MODELS = [GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].filter(Boolean);
 
 
 // モデル出力のJSONを頑健に読む: 最初の完全なオブジェクトだけを切り出し、
@@ -74,9 +74,13 @@ function normalizeText(out) {
 async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = [], normalize = null) {
   if (!API_KEYS.length) throw new Error('NO_KEY');
   let lastErr = null;
+  // 503（高需要）・429は一時的なことが多い。全キー×全モデルで失敗したら
+  // 待ってからもう一周する（2026-12-15: 議論継続生成が503で止まった）。
+  for (let round = 0; round < 3; round++) {
+  if (round > 0) await new Promise((r) => setTimeout(r, round === 1 ? 3000 : 8000));
   for (let ki = 0; ki < API_KEYS.length; ki++) {
     const key = API_KEYS[(keyIndex + ki) % API_KEYS.length];
-    for (const model of [...new Set(MODELS)].slice(0, 2)) {
+    for (const model of [...new Set(MODELS)]) {
       try {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 25000);
@@ -139,6 +143,8 @@ async function callGemini(systemPrompt, userPrompt, maxTokens = 1400, images = [
         lastErr = e;
       }
     }
+  }
+  if (!(lastErr && (lastErr.status === 503 || lastErr.status === 429))) break;
   }
   throw lastErr || new Error('AI_FAILED');
 }

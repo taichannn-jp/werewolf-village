@@ -1644,6 +1644,17 @@ function movePlayer(dt) {
     player.mesh.position.y = Math.max(0, Math.min(30, player.mesh.position.y + up * sp * dt));
     return;
   }
+  // 朝・導入で家の中に残っていたら、閉じ込められないようドアの外へ出す
+  if (['intro', 'morning'].includes(state.phase) && player.alive && !state.ghost) {
+    for (const o of people) {
+      const l = houseLocal(o, player.mesh.position);
+      if (Math.abs(l.a) < 2.55 && Math.abs(l.b) < 2.15) {
+        player.mesh.position.copy(doorFront(o, 3.6));
+        player.insideHouse = null; player.hidden = false; state.playerHidden = false;
+        break;
+      }
+    }
+  }
   if (!player.alive || state.over || state.chatTarget || player.sleeping
       || !['intro', 'night', 'morning'].includes(state.phase)) return;
   const f = (keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0);
@@ -3199,11 +3210,22 @@ function dawn() {
   state.day++;
   state.phase = 'morning';
   sound.setBgm('day');
-  // 夜に家の中にいた場合、朝に家から出られなくなる不具合の修正: ドアの外へ出す
-  if (player.insideHouse) {
-    const owner = player.insideHouse;
-    player.mesh.position.copy(doorFront(owner, 3.6));
-    player.insideHouse = null; player.hidden = false; state.playerHidden = false;
+  // 夜に家の中にいた場合、朝に家から出られなくなる不具合の修正: ドアの外へ出す。
+  // insideHouse フラグだけでなく、実際に家の範囲内にいるかでも判定する
+  // （フラグが外れたまま室内に残ると、閉じたドアと壁で閉じ込められる）。
+  {
+    let owner = player.insideHouse;
+    if (!owner) {
+      for (const o of people) {
+        const l = houseLocal(o, player.mesh.position);
+        if (Math.abs(l.a) < 2.7 && Math.abs(l.b) < 2.3) { owner = o; break; }
+      }
+    }
+    if (owner) {
+      player.mesh.position.copy(doorFront(owner, 3.6));
+      player.insideHouse = null; player.hidden = false; state.playerHidden = false;
+      player.sleeping = false;
+    }
   }
   $('nightTimer').style.display = 'none';
   scene.fog.density = 0.016; moon.intensity = 1.15; hemi.intensity = 0.9;

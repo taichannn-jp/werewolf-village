@@ -1623,6 +1623,14 @@ function setGoalTarget(p, to) {
   p.targetPos = null;
 }
 function movePlayer(dt) {
+  // 会話相手が離れた・寝た・倒れた・場面が変わったら会話を自動で閉じる。
+  // chatTarget が残り続けると移動が永久に止まる（2026-12-15 夜の会話バグ）。
+  if (state.chatTarget) {
+    const t = state.chatTarget;
+    if (!t.alive || t.sleeping || !['intro', 'morning', 'night'].includes(state.phase)
+        || t.insideHouse !== player.insideHouse
+        || t.mesh.position.distanceTo(player.mesh.position) > 7) closePrivateChat();
+  }
   if (state.ghost) {
     // 幽霊: 実体なし。壁を抜け、Spaceで上昇・Shiftで下降、自由に見て回れる
     if (state.chatTarget) return;
@@ -1848,6 +1856,14 @@ async function sendChat() {
 }
 $('chatSend').onclick = sendChat;
 $('chatInput').addEventListener('keydown', (e) => {
+  // 入力が空のまま移動キーを押したら、会話を終えてそのまま歩き出す
+  if (state.chatTarget && !e.isComposing && !$('chatInput').value
+      && ['w', 'a', 's', 'd'].includes(e.key.toLowerCase())) {
+    e.preventDefault(); e.stopPropagation();
+    closePrivateChat();
+    keys[e.key.toLowerCase()] = true;
+    return;
+  }
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendChat(); }
   if (e.key === 'Escape') {
     e.preventDefault();

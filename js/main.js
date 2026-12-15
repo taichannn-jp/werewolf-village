@@ -1620,16 +1620,38 @@ function segHitsHouse(a, b, o, pad = 0.9) {
     || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: -B }, { x: A, z: -B })
     || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: B }, { x: A, z: B });
 }
+function segHitsHall(a, b, pad = 1.0) {
+  const A = 7.6 + pad, B = 5.2 + pad;
+  const rel = (p) => ({ x: p.x - hallPos.x, z: p.z - hallPos.z });
+  const l0 = rel(a), l1 = rel(b);
+  if (Math.abs(l1.x) < A && Math.abs(l1.z) < B) return false;
+  if (Math.abs(l0.x) < A && Math.abs(l0.z) < B) return false;
+  return segCross(l0, l1, { x: -A, z: -B }, { x: A, z: B })
+    || segCross(l0, l1, { x: -A, z: B }, { x: A, z: -B })
+    || segCross(l0, l1, { x: -A, z: -B }, { x: A, z: -B })
+    || segCross(l0, l1, { x: -A, z: B }, { x: A, z: B });
+}
 function routeTo(from, to, depth = 0) {
+  if (depth > 5) return [to.clone()];
+  // 公民館（中央の大きな建物）も障害物として回り込む
+  if (segHitsHall(from, to)) {
+    const corners = [[-9.2, -6.8], [9.2, -6.8], [-9.2, 6.8], [9.2, 6.8]]
+      .map(([x, z]) => new THREE.Vector3(hallPos.x + x, 0, hallPos.z + z));
+    corners.sort((x, y) => (from.distanceTo(x) + x.distanceTo(to)) - (from.distanceTo(y) + y.distanceTo(to)));
+    for (const c of corners) {
+      if (!segHitsHall(from, c)) return [c, ...routeTo(c, to, depth + 1)];
+    }
+    return [corners[0], to.clone()];
+  }
   const blocker = people.find((o) => segHitsHouse(from, to, o));
-  if (!blocker || depth > 4) return [to.clone()];
+  if (!blocker) return [to.clone()];
   // 塞いでいる家の4つの角（少し外側）のうち、総距離が最短の角を回る
   const corners = [[-3.9, -3.5], [3.9, -3.5], [-3.9, 3.5], [3.9, 3.5]]
     .map(([a, b]) => houseWorld(blocker, a, b))
     .filter((c) => !people.some((o) => o !== blocker && segHitsHouse(c, c, o)));
   corners.sort((x, y) => (from.distanceTo(x) + x.distanceTo(to)) - (from.distanceTo(y) + y.distanceTo(to)));
   for (const c of corners) {
-    if (!segHitsHouse(from, c, blocker)) return [c, ...routeTo(c, to, depth + 1)];
+    if (!segHitsHouse(from, c, blocker) && !segHitsHall(from, c)) return [c, ...routeTo(c, to, depth + 1)];
   }
   return [corners[0] || to.clone(), to.clone()];
 }
@@ -2217,8 +2239,7 @@ function ringBell(ringer) {
     setLantern(p, true, false);
     if (!p.isPlayer) {
       const ang = (i / people.length) * Math.PI * 2;
-      p.waypoints = [];
-      p.targetPos = new THREE.Vector3(bellPos.x + Math.sin(ang) * 4.6, 0, bellPos.z + Math.cos(ang) * 4.6);
+      setGoalTarget(p, new THREE.Vector3(bellPos.x + Math.sin(ang) * 4.6, 0, bellPos.z + Math.cos(ang) * 4.6));
       p.nightAction = 'bell-gather';
       // 集まった全員が、その場にいた者の目撃者になる
       const nearBell = people.filter((q) => q.alive && q !== p && q.mesh.position.distanceTo(bellPos) < 16);
@@ -3090,7 +3111,7 @@ function wolfAiUpdate(w, dt) {
   if (!t || !t.alive || w.nightAction !== 'hunt') return;
   if (t.insideHouse && t.insideHouse !== w.insideHouse) {
     // 家に籠った標的へは窓割りかノックが要る。判断層に委ね、ドア前で待つ
-    w.targetPos = doorFront(t.insideHouse); w.waypoints = [];
+    setGoalTarget(w, doorFront(t.insideHouse));
     return;
   }
   w.targetPos = t.mesh.position.clone(); w.waypoints = [];
@@ -3730,8 +3751,7 @@ function playEndingScene(winner) {
     scene.background.set(0x87a6c8); scene.fog.density = 0.008; moon.intensity = 1.6; hemi.intensity = 1.3;
     alive.forEach((q, i) => {
       const ang = (i / Math.max(1, alive.length)) * Math.PI * 2;
-      q.targetPos = new THREE.Vector3(hallPos.x + Math.sin(ang) * 5, 0, hallPos.z + Math.cos(ang) * 5 + 6);
-      q.waypoints = []; q.pace = 'dash';
+      setGoalTarget(q, new THREE.Vector3(hallPos.x + Math.sin(ang) * 5, 0, hallPos.z + Math.cos(ang) * 5 + 6)); q.pace = 'dash';
     });
     state.cutCam = { pos: hallPos.clone().add(new THREE.Vector3(12, 7, 20)), look: hallPos.clone().setY(1.5) };
     say('――', '人狼はすべて倒れた。住民が公民館前に集まり、安堵の声が上がる。村に朝が戻った。');
@@ -3739,7 +3759,7 @@ function playEndingScene(winner) {
     const wolves = alive.filter((q) => q.role === 'wolf');
     const rest = alive.filter((q) => q.role !== 'wolf');
     wolves.forEach((w) => setWolfForm(w, true));
-    rest.forEach((q) => { q.targetPos = q.home.clone(); q.waypoints = []; q.pace = 'dash'; q.nightAction = 'flee'; });
+    rest.forEach((q) => { setGoalTarget(q, q.home.clone()); q.pace = 'dash'; q.nightAction = 'flee'; });
     wolves.forEach((w, i) => { const prey = rest[i % Math.max(1, rest.length)]; if (prey) { w.targetPos = prey.mesh.position.clone(); w.waypoints = []; w.pace = 'dash'; } });
     state.cutCam = { pos: new THREE.Vector3(18, 10, 24), look: new THREE.Vector3(0, 1, 0) };
     say('――', '人狼が正体をむき出しにした。残りの住民を追いかけ、村は闇に沈んでいく。');

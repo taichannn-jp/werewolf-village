@@ -1342,10 +1342,10 @@ function abilityDefs() {
       { id: 'sneak', key: 'C', label: '忍び足', icon: 'sneak', active: player.sneaking },
     ];
     if (role === 'wolf') return [
-      { id: 'lunge', key: 'F', label: '引っ掻いて襲う', icon: 'claw', cd: () => state.lungeCd, cdMax: LUNGE_CD,
-        disabled: !player.wolfForm, note: player.wolfForm ? '' : '狼の姿で' },
-      { id: 'claw', key: '', label: '襲撃', icon: 'claw', cd: () => player.attackCd, cdMax: ATTACK_CD,
-        disabled: !player.wolfForm || state.bellRung, note: state.bellRung ? '鐘の後は不可' : player.wolfForm ? '近づくと襲う' : '狼の姿で' },
+      { id: 'lunge', key: 'F', label: '襲撃', icon: 'claw',
+        cd: () => Math.max(state.lungeCd, player.attackCd), cdMax: ATTACK_CD,
+        disabled: !player.wolfForm || state.bellRung,
+        note: state.bellRung ? '鐘の後は不可' : player.wolfForm ? '近づいてF／ドアも壊せる' : '狼の姿で' },
       { id: 'form', key: 'R', label: player.wolfForm ? '人間に戻る' : '狼になる', icon: 'form', active: player.wolfForm },
       ...base,
     ];
@@ -2544,6 +2544,7 @@ function onRoleAction() {
       resolveAttack(player, victim.q, player.sneaking && isBehind(player, victim.q) ? 'silent' : 'frontal');
       return;
     }
+    if (victim && player.attackCd > 0) { say('襲撃', 'まだ襲えない。少し間を置け。'); return; }
     // 家の外でドアに爪を立てれば、頑張れば壊せる（5回・毎回大きな音）
     if (!player.insideHouse) {
       const near = nearestHouse();
@@ -3075,17 +3076,11 @@ function npcNightTransitions(p) {
     if (p.mesh.position.distanceTo(anchor) > 6) setGoalTarget(p, anchor);
   }
 }
-// プレイヤーが人狼: 近づけば襲える。忍び足＋背後なら無音確殺、それ以外は叫び＋抵抗
+// プレイヤーが人狼: 襲撃はFキー1つに統合（近づいただけでは襲わない）。
+// 忍び足＋背後なら無音、それ以外は叫びが上がる。ドアも同じFで引っ掻く。
 function playerWolfUpdate(dt) {
-  if (state.bellRung) return;
   player.attackCd = Math.max(0, player.attackCd - dt);
   state.lungeCd = Math.max(0, state.lungeCd - dt);
-  if (player.role !== 'wolf' || !player.wolfForm || !player.alive || player.attackCd > 0 || state.struggle) return;
-  const victim = people.find((p) => p.alive && !p.isPlayer && p.role !== 'wolf'
-    && p.insideHouse === player.insideHouse
-    && p.mesh.position.distanceTo(player.mesh.position) < 1.65);
-  if (!victim) return;
-  resolveAttack(player, victim, player.sneaking && isBehind(player, victim) ? 'silent' : 'frontal');
 }
 
 function nightUpdate(dt) {

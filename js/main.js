@@ -1744,8 +1744,12 @@ function endGame(winner) {
   log('役職公開', reveal);
   controls('');
   playEndingScene(winner);
-  button('真相を見る', () => { controls(''); startReplay(); button('もう一度遊ぶ', () => location.reload()); });
-  button('もう一度遊ぶ', () => location.reload());
+  const showEndButtons = () => {
+    controls('');
+    button('真相を見る', () => { controls(''); startReplay(); button('もう一度遊ぶ', () => location.reload()); });
+    button('もう一度遊ぶ', () => location.reload());
+  };
+  playEndingVideo(winner, showEndButtons);
 }
 function kill(p, cause) {
   if (!p.alive) return;
@@ -3656,6 +3660,31 @@ function playPrologue(done, opts = {}) {
 }
 
 // ---------- 決着シーンと真相リプレイ ----------
+// エンディングムービー（村勝利／人狼勝利の2本、2026-12-15生成）。
+// プロローグと同じく公開版は .mp4.b64 から読み、失敗したら3Dシーンのまま進む。
+function playEndingVideo(winner, done) {
+  const src = winner === 'village' ? './assets/ending/ending-village-web.mp4' : './assets/ending/ending-wolf-web.mp4';
+  const subs = winner === 'village'
+    ? [{ at: 0, text: '人狼はすべて倒れた。' }, { at: 5, text: '村に、朝が戻った。' }]
+    : [{ at: 0, text: '人狼の数が、村人を上回った。' }, { at: 5, text: '村は、闇に沈んだ。' }];
+  const el = overlayDiv('endingUi', `
+    <video id="endingVideo" playsinline preload="auto" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000"></video>
+    <div id="endingText" style="position:fixed;left:50%;bottom:9%;transform:translateX(-50%);max-width:760px;width:92vw;padding:16px 22px;background:rgba(4,6,12,.78);border-radius:12px;font-size:19px;line-height:1.8;color:#f2ecdc;text-align:center;z-index:2;pointer-events:none"></div>
+    <button id="endingSkip" style="position:fixed;right:18px;bottom:18px;padding:10px 18px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:rgba(10,14,24,.8);color:#f2ecdc;cursor:pointer;z-index:3">スキップ</button>`);
+  el.style.cssText = 'position:fixed;inset:0;z-index:95;background:#000';
+  const vid = $('endingVideo');
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; el.style.display = 'none'; done(); };
+  $('endingSkip').onclick = (e) => { e.stopPropagation(); finish(); };
+  vid.addEventListener('timeupdate', () => {
+    const cur = [...subs].reverse().find((s) => vid.currentTime >= s.at);
+    if (cur) $('endingText').textContent = cur.text;
+  });
+  vid.addEventListener('ended', finish);
+  vid.addEventListener('error', finish);
+  resolvePrologueUrl(src).then((url) => { vid.src = url; return vid.play(); }).catch(finish);
+  setTimeout(finish, 16000); // 読み込み失敗時の保険
+}
 function playEndingScene(winner) {
   const alive = people.filter((q) => q.alive);
   if (winner === 'village') {

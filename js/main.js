@@ -1257,7 +1257,7 @@ let lastGuide = '';
 function refreshGuide() {
   const role = player.role;
   let objective = '', hint = '';
-  const move = 'WASD 移動 / ドラッグ 見回し';
+  const move = 'WASD 移動 / Space ジャンプ / ドラッグ 見回し';
   switch (state.phase) {
     case 'card':
       objective = '役職カードをめくって、自分の役職を確認する'; break;
@@ -1677,6 +1677,15 @@ function movePlayer(dt) {
   const dash = keys['shift'] && !player.sneaking && stamina > 0.02 && (f || r);
   const staminaCap = 0.35 + 0.65 * (player.energy / 100); // 睡眠不足だと息が続かない
   stamina = Math.max(0, Math.min(staminaCap, stamina + (dash ? -dt * 0.3 : dt * 0.22)));
+  // Spaceでジャンプ（2026-12-15）。狼形態は少し高く跳ぶ。
+  if (keys[' '] && player.mesh.position.y <= 0.01 && !player._jumpV) {
+    player._jumpV = (player.role === 'wolf' && player.wolfForm) ? 6.4 : 5.2;
+  }
+  if (player._jumpV || player.mesh.position.y > 0) {
+    player._jumpV = (player._jumpV || 0) - 14 * dt;
+    player.mesh.position.y += player._jumpV * dt;
+    if (player.mesh.position.y <= 0) { player.mesh.position.y = 0; player._jumpV = 0; }
+  }
   if (!f && !r) return;
   const wolfBoost = state.phase === 'night' && player.role === 'wolf' && player.wolfForm ? 1.5 : 1;
   const speed = (player.sneaking ? 1.9 : dash ? 8.8 : 4.7) * wolfBoost * (0.82 + 0.18 * (player.energy / 100));

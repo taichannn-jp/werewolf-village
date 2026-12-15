@@ -1868,7 +1868,14 @@ function setChatInput(on, title) {
 async function sendChat() {
   const input = $('chatInput');
   const text = input.value.trim();
-  if (!text || state.chatBusy) return;
+  if (!text) return;
+  if (state.chatBusy) {
+    // 処理中でも発言を捨てない。終わったら自動で送る
+    state.pendingChat = text;
+    input.value = '';
+    say('あなた', '発言を受け付けた。順番に届ける。');
+    return;
+  }
   input.value = '';
   if (state.doorChat) { sendDoorChat(text); return; }
   if (state.multiGuest && multi.hostConn && multi.hostConn.open && ['discussion', 'emergency'].includes(state.phase)) {
@@ -1925,6 +1932,11 @@ async function sendChat() {
   } finally {
     state.chatBusy = false;
     refreshGuide();
+    if (state.pendingChat) {
+      const queued = state.pendingChat; state.pendingChat = null;
+      $('chatInput').value = queued;
+      setTimeout(sendChat, 300);
+    }
     // 結論後にプレイヤーが発言したら、議論継続を再開する
     if (!state.discussionLooping && state.phase === 'discussion') runDiscussionLoop('discussion', '公民館で議論している');
     else if (!state.discussionLooping && state.phase === 'emergency') runDiscussionLoop('emergency', '緊急の鐘で全員が中央に集合し、緊急議論をしている');

@@ -2297,7 +2297,7 @@ function startNight() {
   controls(''); // 夜は飛ばせない。時間経過で朝になる
   setChatInput(false, '村の記録');
   setRecordOpen(false); // 夜は視界を空ける。記録はMキー／タブで開ける
-  state.aiPaused = false; state.aiDecided = false; state.aiTickTimer = 11;
+  state.aiPaused = false; state.aiDecided = false; state.aiTickTimer = 7;
   hud(); refreshGuide();
   // 戦略層は非同期。判断待ちでも夜の時間は止まらない
   showThinking(true); $('thinkingText').textContent = '住民たちが今夜の目標を考えている（夜は進む）';
@@ -2329,7 +2329,7 @@ async function runAiTick(situation = '') {
     log('システム', '接続できていないため新しい判断が返らなかった。夜は進む。再試行できる。');
     controls('');
     button('住民の判断を再試行', () => { controls(''); showThinking(true); runAiTick(situation); });
-    state.aiTickTimer = 11;
+    state.aiTickTimer = 7;
     refreshGuide();
     return;
   }
@@ -2338,7 +2338,7 @@ async function runAiTick(situation = '') {
   applyAiActions(actions);
   state.aiDecided = true;
   state.aiFailed = false;
-  state.aiTickTimer = 11;
+  state.aiTickTimer = 7;
   showThinking(false);
   controls('');
   refreshGuide();
@@ -3181,7 +3181,7 @@ function nightUpdate(dt) {
   // 戦略層は非同期。判断待ち・接続失敗中でも夜の時間は止めない
   if (!state.bellRung) {
     state.aiTickTimer -= dt;
-    if (state.aiTickTimer <= 0 && !state.aiBusy) { state.aiTickTimer = 11; runAiTick('時間が経った。各自の次の目標を決めること。'); }
+    if (state.aiTickTimer <= 0 && !state.aiBusy) { state.aiTickTimer = 7; runAiTick('時間が経った。各自の次の目標を決めること。'); }
   }
   struggleUpdate(dt);
   // ノックだけして無言で去ると信頼度が下がる

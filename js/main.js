@@ -3119,8 +3119,22 @@ function wolfAiUpdate(w, dt) {
   }
   if (!t || !t.alive || w.nightAction !== 'hunt') return;
   if (t.insideHouse && t.insideHouse !== w.insideHouse) {
-    // 家に籠った標的へは窓割りかノックが要る。判断層に委ね、ドア前で待つ
-    setGoalTarget(w, doorFront(t.insideHouse));
+    // 家に籠った標的へは、ドア前まで行って爪でドアを壊す（2026-12-16。
+    // 以前はドア前で待つだけで、AI人狼にドア破壊の挙動自体が無かった）
+    const owner = t.insideHouse;
+    if (w.mesh.position.distanceTo(doorFront(owner)) < 1.8 && !owner.doorOpen && !owner.doorBroken) {
+      if (!w.wolfForm) { setWolfForm(w, true); setLantern(w, false, false); }
+      w._clawT = (w._clawT || 0) - dt;
+      if (w._clawT <= 0) { w._clawT = 1.4; clawHouseDoor(w, owner); }
+      w.targetPos = null; w.waypoints = [];
+    } else if (owner.doorOpen || owner.doorBroken) {
+      w.targetPos = t.mesh.position.clone(); w.waypoints = [];
+      if (w.wolfForm && w.mesh.position.distanceTo(t.mesh.position) < 1.55 && w.attackCd <= 0) {
+        resolveAttack(w, t, w.sneaking && isBehind(w, t) ? 'silent' : 'frontal');
+      }
+    } else {
+      setGoalTarget(w, doorFront(owner));
+    }
     return;
   }
   w.targetPos = t.mesh.position.clone(); w.waypoints = [];

@@ -2243,11 +2243,8 @@ function ringBell(ringer) {
     if (!p.alive) return;
     p.sleeping = false; p.sneaking = false; p.hidden = false; p.insideHouse = null; p.mesh.visible = true;
     if (p.isPlayer) { state.playerHidden = false; controls(''); }
-    if (p.role === 'wolf') {
-      // 人狼も人間の姿に戻って集合する（集合しない不整合を無くす）。その夜はもう襲撃できない
-      setWolfForm(p, false);
-      p.huntTarget = null; p.attackCd = Math.max(p.attackCd, 999);
-    }
+    // 鐘が鳴っても人狼の姿は強制的に解けない（2026-12-16 ユーザー指示）。
+    // 狼の姿のまま集合すれば正体不明の狼として目撃されるだけ。その判断は本人に任せる。
     setLantern(p, true, false);
     if (!p.isPlayer) {
       const ang = (i / people.length) * Math.PI * 2;

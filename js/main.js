@@ -1607,16 +1607,31 @@ function collide(pos, prev = null) {
   if (d > 58) { pos.x *= 58 / d; pos.z *= 58 / d; }
   return false;
 }
-// 経路: 家や公民館を横切る直線は中央広場経由にする（反射層の経路探索）
-function routeTo(from, to) {
-  const mid = new THREE.Vector3(0, 0, 4);
-  const blocked = (a, b) => people.some((o) => {
-    const l0 = houseLocal(o, a), l1 = houseLocal(o, b);
-    return segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -2.9, z: -2.5 }, { x: 2.9, z: 2.5 })
-      || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -2.9, z: 2.5 }, { x: 2.9, z: -2.5 });
-  });
-  if (!blocked(from, to)) return [to.clone()];
-  return [mid, to.clone()];
+// 経路: 家を横切る直線は、その家の角を回り込む経路にする（反射層の経路探索）。
+// 中央の家に壁押し付け状態で止まる問題（2026-12-15）への対策。
+function segHitsHouse(a, b, o, pad = 0.9) {
+  const l0 = houseLocal(o, a), l1 = houseLocal(o, b);
+  const A = 2.7 + pad, B = 2.3 + pad;
+  // 目的地や出発点が家の中・ドア前なら、その家は障害物にしない
+  if (Math.abs(l1.a) < A && Math.abs(l1.b) < B) return false;
+  if (Math.abs(l0.a) < A && Math.abs(l0.b) < B) return false;
+  return segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: -B }, { x: A, z: B })
+    || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: B }, { x: A, z: -B })
+    || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: -B }, { x: A, z: -B })
+    || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: B }, { x: A, z: B });
+}
+function routeTo(from, to, depth = 0) {
+  const blocker = people.find((o) => segHitsHouse(from, to, o));
+  if (!blocker || depth > 4) return [to.clone()];
+  // 塞いでいる家の4つの角（少し外側）のうち、総距離が最短の角を回る
+  const corners = [[-3.9, -3.5], [3.9, -3.5], [-3.9, 3.5], [3.9, 3.5]]
+    .map(([a, b]) => houseWorld(blocker, a, b))
+    .filter((c) => !people.some((o) => o !== blocker && segHitsHouse(c, c, o)));
+  corners.sort((x, y) => (from.distanceTo(x) + x.distanceTo(to)) - (from.distanceTo(y) + y.distanceTo(to)));
+  for (const c of corners) {
+    if (!segHitsHouse(from, c, blocker)) return [c, ...routeTo(c, to, depth + 1)];
+  }
+  return [corners[0] || to.clone(), to.clone()];
 }
 function setGoalTarget(p, to) {
   p.waypoints = routeTo(p.mesh.position, to);
@@ -1704,7 +1719,22 @@ function moveNpc(p, dt) {
     const tryZ = prev.clone(); tryZ.z += to.z * sp * dt;
     if (!wallBlocked(prev, tryX)) p.mesh.position.copy(tryX);
     else if (!wallBlocked(prev, tryZ)) p.mesh.position.copy(tryZ);
-    else p.targetPos = null;
+    else {
+      // 壁に押し付け状態: 最終目的地へ角を回り込む経路を引き直す
+      const dest = (p.waypoints && p.waypoints.length) ? p.waypoints[p.waypoints.length - 1] : p.targetPos;
+      p.waypoints = routeTo(p.mesh.position, dest);
+      p.targetPos = null;
+    }
+  }
+  // 進めていないのに目的地が遠い場合も、回り込み経路を引き直す
+  p._stuckT = (p._stuckT || 0) + dt;
+  if (p._stuckT > 2.5) {
+    const moved = p._stuckPos ? p.mesh.position.distanceTo(p._stuckPos) : 99;
+    if (moved < 0.35 && dist > 2 && !p.insideHouse) {
+      const dest = (p.waypoints && p.waypoints.length) ? p.waypoints[p.waypoints.length - 1] : p.targetPos;
+      if (dest) { p.waypoints = routeTo(p.mesh.position, dest); p.targetPos = null; }
+    }
+    p._stuckT = 0; p._stuckPos = p.mesh.position.clone();
   }
   updateInside(p);
   const targetRot = Math.atan2(to.x, to.z);
@@ -1717,7 +1747,7 @@ function gatherAtHall() {
   people.filter((p) => p.alive && !p.isPlayer).forEach((p, i) => {
     p.hidden = false; p.mesh.visible = true; p.waypoints = [];
     const ang = (i / 8) * Math.PI * 2;
-    p.targetPos = new THREE.Vector3(Math.sin(ang) * 6.5, 0, -5.2 + Math.cos(ang) * 3.2);
+    setGoalTarget(p, new THREE.Vector3(Math.sin(ang) * 6.5, 0, -5.2 + Math.cos(ang) * 3.2));
   });
 }
 function frontOfHome(p, scale = 0.84) {

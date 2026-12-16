@@ -2198,6 +2198,7 @@ function resolveVote(playerVote) {
   if (!sorted.length || (sorted[1] && sorted[0][1] === sorted[1][1])) {
     say('公民館', '票が割れた。今日は処刑なしだ。');
     state.history.push(`${state.day}日目: 投票は同数で処刑なし。`);
+    prefetchNightActions();
     button('夜へ', startNight);
     return;
   }
@@ -2207,6 +2208,7 @@ function resolveVote(playerVote) {
   hud();
   const w = checkWin();
   if (w) { button('結果へ', () => endGame(w)); return; }
+  prefetchNightActions();
   button('夜へ', startNight);
 }
 
@@ -2277,6 +2279,22 @@ function startEmergencyDiscussion() {
   startDiscussionTimer('emergency', EMERGENCY_TIME_LIMIT);
   runDiscussionLoop('emergency', '緊急の鐘で全員が中央に集合し、緊急議論をしている');
 }
+// 夜開始判断の先行発火（2026-12-17）: 夜の40秒をAI判断待ちで食わないよう、
+// 「夜へ」ボタンが出た時点で判断を投げておく。結果が夜開始前に返れば開始直後に適用し、
+// まだ返っていなければ夜の中で返り次第適用する（再発火しない）。
+let nightPrefetch = null; // {day, promise, actions, error}
+function prefetchNightActions() {
+  if (state.over || nightPrefetch?.day === state.day) return;
+  const day = state.day;
+  const entry = { day, actions: null, error: null, promise: null };
+  entry.promise = decideNightActions(
+    { ...state, people, playerName: 'あなた', nightTimer: NIGHT_LENGTH },
+    '夜が始まる直前だ。各人の今夜の最初の目標を決めること。',
+  ).then((actions) => { entry.actions = actions; return actions; })
+   .catch((e) => { entry.error = e; throw e; });
+  entry.promise.catch(() => {}); // 夜開始前に失敗しても未処理拒否にしない。失敗表示は夜開始時に行う
+  nightPrefetch = entry;
+}
 function startNight() {
   state.phase = 'night'; state.nightTimer = NIGHT_LENGTH; state.seerDone = false;
   sound.setBgm('night');
@@ -2308,9 +2326,16 @@ function startNight() {
   setRecordOpen(false); // 夜は視界を空ける。記録はMキー／タブで開ける
   state.aiPaused = false; state.aiDecided = false; state.aiTickTimer = 7;
   hud(); refreshGuide();
-  // 戦略層は非同期。判断待ちでも夜の時間は止まらない
-  showThinking(true); $('thinkingText').textContent = '住民たちが今夜の目標を考えている（夜は進む）';
-  runAiTick('夜が始まった。各人の今夜の目標を決めること。');
+  // 先行発火した判断が返っていれば夜の0秒目に適用する。未着なら返り次第適用し、再発火しない
+  const pre = nightPrefetch?.day === state.day ? nightPrefetch : null;
+  nightPrefetch = null;
+  if (pre?.actions) {
+    applyAiActions(pre.actions);
+    state.aiDecided = true; state.aiFailed = false;
+  } else {
+    showThinking(true); $('thinkingText').textContent = '住民たちが今夜の目標を考えている（夜は進む）';
+    runAiTick('夜が始まった。各人の今夜の目標を決めること。', pre?.promise || null);
+  }
 }
 // AI住民の判断は実AIが行う。夜開始時＋約12秒ごと＋異変時に、全AI分を1回呼び出しで決める。
 // コードは物理・移動・判定の実行だけを担う。失敗時は夜を止めて明示し、再試行できる（劣化テンプレート禁止）。
@@ -2320,13 +2345,13 @@ function requestAiTick(situation) {
   if (state.aiBusy) { aiTickQueued = situation; return; }
   runAiTick(situation);
 }
-async function runAiTick(situation = '') {
+async function runAiTick(situation = '', prefetched = null) {
   if (state.aiBusy || state.phase !== 'night' || state.bellRung || state.over) return;
   state.aiBusy = true;
   const nightDay = state.day;
   let actions;
   try {
-    actions = await decideNightActions({ ...state, people, playerName: 'あなた' }, situation);
+    actions = await (prefetched || decideNightActions({ ...state, people, playerName: 'あなた' }, situation));
   } catch (e) {
     state.aiBusy = false;
     if (state.phase !== 'night' || state.over) return;
@@ -3857,6 +3882,7 @@ function intro() {
   say('霧の村', `あなたは旅人。村に人狼が紛れ込んでいる。あなたの役職は「${ROLE_JP[player.role]}」。${ROLE_DESC[player.role]} 1日目は処刑投票を行わず、まず夜を迎える。`);
   log('村の掟', '1日目の夜は処刑なし。夜は役職の行動を自分の足で行い、翌朝に犠牲者を発表してから公民館で議論・投票する。人狼は夜に何回でも出撃できる。');
   controls('');
+  prefetchNightActions();
   button('1日目の夜を迎える', startNight);
   button('村を歩いてみる', () => { say('村', 'WASDで歩ける。近くの人にはTキーで話しかけられる。準備ができたら夜を迎えよう。'); controls(''); button('1日目の夜を迎える', startNight); });
   refreshGuide();
@@ -3867,7 +3893,7 @@ showMenu();
 window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }),
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
-  soundEvent, updateInside, applyAiActions, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
+  soundEvent, updateInside, applyAiActions, prefetchNightActions, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
   sound, openSettings, assetsReady, playPrologue, movePlayer, moveNpc, keys, isAnonWolf, seenName, recordWitnesses,
   setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer };
 

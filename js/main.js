@@ -1518,6 +1518,38 @@ function showRoleCard() {
 
 // ---------- 移動・カメラ ----------
 const keys = {};
+// スマホ専用UI（2026-12-17）: ジョイスティックのアナログ入力。movePlayerが読む
+const joy = { x: 0, y: 0, mag: 0 };
+const isTouchDevice = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+if (isTouchDevice) document.body.classList.add('touch');
+function setupTouchUi() {
+  const base = $('joyBase'), knob = $('joyKnob');
+  if (!base) return;
+  let joyId = null;
+  const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px,${dy}px)`; };
+  base.addEventListener('pointerdown', (e) => { joyId = e.pointerId; try { base.setPointerCapture(e.pointerId); } catch {} move(e); e.preventDefault(); });
+  base.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) move(e); });
+  const end = (e) => { if (e.pointerId !== joyId) return; joyId = null; joy.x = joy.y = joy.mag = 0; setKnob(0, 0); };
+  base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
+  function move(e) {
+    const r = base.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const max = r.width / 2 - 8, len = Math.hypot(dx, dy);
+    if (len > max) { dx *= max / len; dy *= max / len; }
+    setKnob(dx, dy);
+    joy.x = dx / max; joy.y = dy / max; joy.mag = Math.min(1, Math.hypot(joy.x, joy.y));
+  }
+  document.querySelectorAll('[data-tkey]').forEach((b) => {
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); sound.unlock(); pressKey(b.dataset.tkey); });
+    b.addEventListener('pointerup', () => { keys[b.dataset.tkey] = false; });
+  });
+  document.querySelectorAll('[data-thold]').forEach((b) => {
+    const k = b.dataset.thold;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); sound.unlock(); if (k === ' ' && state.struggle) strugglePress(); keys[k] = true; b.classList.add('on'); });
+    const off = () => { keys[k] = false; b.classList.remove('on'); };
+    b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off);
+  });
+}
 function typingInInput() {
   const a = document.activeElement;
   if (!a || (a.tagName !== 'INPUT' && a.tagName !== 'TEXTAREA')) return false;
@@ -1525,15 +1557,13 @@ function typingInInput() {
   if (a.offsetParent === null && getComputedStyle(a).position !== 'fixed') return false;
   return true;
 }
-addEventListener('keydown', (e) => {
-  if (typingInInput()) return; // チャット入力中はWASD等の移動・アクションキーを無効化
-  const k = e.key.toLowerCase();
+function pressKey(k, e = null) {
   keys[k] = true;
-  if (k === 't') { e.preventDefault(); tryTalkNearby(); }
+  if (k === 't') { e?.preventDefault(); tryTalkNearby(); }
   if (k === 'm') { setRecordOpen(!state.recordOpen); }
   if (k === 'escape' && state.recordOpen && !state.chatTarget) setRecordOpen(false);
   if (k === 'escape' && state.chatTarget) closePrivateChat();
-  if (k === ' ' && state.struggle) { e.preventDefault(); strugglePress(); return; }
+  if (k === ' ' && state.struggle) { e?.preventDefault(); strugglePress(); return; }
   if (k === 'e') onAction();
   if (k === 'f') onRoleAction();
   if (k === 'l' && state.phase === 'night' && player.alive && !player.sleeping) { setLantern(player, !player.lanternOn); hud(); }
@@ -1548,6 +1578,10 @@ addEventListener('keydown', (e) => {
     say('忍び足', player.sneaking ? '忍び足になった。遅いが、足音はほぼしない。' : '忍び足をやめた。');
     hud();
   }
+}
+addEventListener('keydown', (e) => {
+  if (typingInInput()) return; // チャット入力中はWASD等の移動・アクションキーを無効化
+  pressKey(e.key.toLowerCase(), e);
 });
 addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 addEventListener('focusin', (e) => { if (e.target.tagName === 'INPUT') for (const k in keys) keys[k] = false; });
@@ -1671,8 +1705,8 @@ function movePlayer(dt) {
   if (state.ghost) {
     // 幽霊: 実体なし。壁を抜け、Spaceで上昇・Shiftで下降、自由に見て回れる
     if (state.chatTarget) return;
-    const f = (keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0);
-    const r = (keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0);
+    const f = ((keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0)) - joy.y;
+    const r = ((keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0)) + joy.x;
     const up = (keys[' '] ? 1 : 0) - (keys['shift'] ? 1 : 0);
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     const sp = 9;
@@ -1694,8 +1728,8 @@ function movePlayer(dt) {
   }
   if (!player.alive || state.over || state.chatTarget || player.sleeping
       || !['intro', 'night', 'morning'].includes(state.phase)) return;
-  const f = (keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0);
-  const r = (keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0);
+  const f = ((keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0)) - joy.y;
+  const r = ((keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0)) + joy.x;
   const dash = keys['shift'] && !player.sneaking && stamina > 0.02 && (f || r);
   const staminaCap = 0.35 + 0.65 * (player.energy / 100); // 睡眠不足だと息が続かない
   stamina = Math.max(0, Math.min(staminaCap, stamina + (dash ? -dt * 0.3 : dt * 0.22)));
@@ -1713,7 +1747,7 @@ function movePlayer(dt) {
   const speed = (player.sneaking ? 1.9 : dash ? 8.8 : 4.7) * wolfBoost * (0.82 + 0.18 * (player.energy / 100));
   const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
   const vx = (-sin * f + cos * r), vz = (-cos * f - sin * r);
-  const len = Math.hypot(vx, vz) || 1;
+  const len = Math.max(1, Math.hypot(vx, vz)); // ジョイスティックの倒し量で速度が変わる
   const prev = player.mesh.position.clone();
   player.mesh.position.x += (vx / len) * speed * dt;
   player.mesh.position.z += (vz / len) * speed * dt;
@@ -3887,13 +3921,14 @@ function intro() {
   button('村を歩いてみる', () => { say('村', 'WASDで歩ける。近くの人にはTキーで話しかけられる。準備ができたら夜を迎えよう。'); controls(''); button('1日目の夜を迎える', startNight); });
   refreshGuide();
 }
+setupTouchUi();
 showMenu();
 
 // QA用フック
 window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }),
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
-  soundEvent, updateInside, applyAiActions, prefetchNightActions, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
+  soundEvent, updateInside, applyAiActions, prefetchNightActions, joy, pressKey, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
   sound, openSettings, assetsReady, playPrologue, movePlayer, moveNpc, keys, isAnonWolf, seenName, recordWitnesses,
   setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer };
 

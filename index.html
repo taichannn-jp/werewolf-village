@@ -195,6 +195,49 @@
     .slot{width:52px}.slotBox{width:52px;height:52px}
     #hud{min-width:0;padding:7px 11px}
   }
+
+  /* スマホ専用UI（2026-12-17）: 左下ジョイスティック＋右下アクションボタン。
+     Among Us / 原神モバイル式。中央は照準だけ、情報は四隅、親指の届く下部に操作を集約 */
+  #touchUI{display:none}
+  body.touch #touchUI{display:block}
+  body.touch #hint{display:none!important}
+  body.touch #abilities{display:none!important}
+  #joyBase{position:fixed;left:calc(18px + env(safe-area-inset-left,0px));bottom:calc(96px + env(safe-area-inset-bottom,0px));width:124px;height:124px;border-radius:50%;background:rgba(10,13,22,.42);border:1.5px solid rgba(255,255,255,.28);z-index:30;touch-action:none;backdrop-filter:blur(3px)}
+  #joyKnob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:rgba(242,236,220,.88);box-shadow:0 4px 14px rgba(0,0,0,.55)}
+  #touchBtns{position:fixed;right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;display:grid;grid-template-columns:repeat(3,62px);gap:10px;touch-action:none}
+  .tbtn{width:62px;height:62px;border-radius:50%;background:rgba(10,13,22,.62);border:1.5px solid rgba(255,255,255,.34);color:var(--ink);font-size:12px;font-weight:800;letter-spacing:.04em;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;backdrop-filter:blur(3px);touch-action:none;-webkit-tap-highlight-color:transparent}
+  .tbtn .tic{font-size:19px;line-height:1}
+  .tbtn.on{background:rgba(138,109,31,.85);border-color:var(--gold)}
+  .tbtn:active{background:rgba(61,74,120,.9)}
+  #tbtnAction{width:76px;height:76px;background:rgba(138,109,31,.78);border-color:var(--gold);font-size:13px}
+  body.touch #leftBottom{left:calc(14px + env(safe-area-inset-left,0px));bottom:auto;top:calc(86px + env(safe-area-inset-top,0px))}
+  body.touch #minimapWrap{width:86px;height:86px}
+  body.touch .vitalRow{width:86px}
+  body.touch #stateChips{display:none}
+  body.touch #hud{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));padding:6px 10px}
+  body.touch #hud .hudDay{font-size:14px}
+  body.touch #topBar{top:calc(8px + env(safe-area-inset-top,0px));max-width:56vw}
+  body.touch #phase{font-size:13px}
+  body.touch #objective{font-size:12px;white-space:normal;text-align:center}
+  body.touch #topRightBtns{top:calc(10px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px))}
+  body.touch #settingsTab,body.touch #recordTab{padding:7px 11px;font-size:12px}
+  body.touch #dialogue{left:10px;right:10px;width:auto;min-width:0;bottom:calc(228px + env(safe-area-inset-bottom,0px));padding:8px 14px 10px}
+  body.touch #line{font-size:14.5px}
+  body.touch #controls button{padding:11px 20px;font-size:14.5px;min-height:46px}
+  body.touch #prompt{bottom:calc(340px + env(safe-area-inset-bottom,0px));font-size:13px;max-width:92vw;white-space:normal;text-align:center}
+  body.touch #chatPanel{left:0;right:0;top:auto;bottom:0;width:auto;height:72dvh;border-radius:18px 18px 0 0}
+  body.touch #chatInput{font-size:16px;padding:11px 15px}
+  body.touch #toasts{top:calc(104px + env(safe-area-inset-top,0px))}
+  body.touch #thinking{top:calc(96px + env(safe-area-inset-top,0px));max-width:92vw}
+  body.touch .deck{width:min(250px,72vw);height:min(360px,104vw)}
+  @media (orientation:landscape) and (max-height:500px){
+    body.touch #dialogue{bottom:calc(150px + env(safe-area-inset-bottom,0px));left:170px;right:230px}
+    body.touch #joyBase{bottom:calc(18px + env(safe-area-inset-bottom,0px))}
+    body.touch #touchBtns{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+    body.touch #leftBottom{top:calc(64px + env(safe-area-inset-top,0px))}
+    body.touch #minimapWrap{width:64px;height:64px}
+    body.touch .vitalRow{display:none}
+  }
 </style>
 <script type="importmap">
 {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
@@ -291,6 +334,21 @@
     </div>
   </div>
   <button id="cardBtn">カードをめくる</button>
+</div>
+
+<div id="touchUI">
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <div id="touchBtns">
+    <button class="tbtn" data-tkey="t"><span class="tic">💬</span>話す</button>
+    <button class="tbtn" data-tkey="l"><span class="tic">🏮</span>明かり</button>
+    <button class="tbtn" data-tkey="c"><span class="tic">👣</span>忍び足</button>
+    <button class="tbtn" data-tkey="r"><span class="tic">🐺</span>姿</button>
+    <button class="tbtn" data-tkey="f"><span class="tic">⚔️</span>襲撃</button>
+    <button class="tbtn" id="tbtnAction" data-tkey="e"><span class="tic">✋</span>行動</button>
+    <button class="tbtn" data-thold="shift"><span class="tic">💨</span>走る</button>
+    <button class="tbtn" data-thold=" "><span class="tic">⬆️</span>跳ぶ</button>
+    <button class="tbtn" data-tkey="m"><span class="tic">📖</span>記録</button>
+  </div>
 </div>
 <script type="module" src="./js/main.js"></script>
 </body>

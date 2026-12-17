@@ -1054,7 +1054,20 @@ function exitHouse(p) {
 // ---------- UI ----------
 const $ = (id) => document.getElementById(id);
 function setPhase(t) { $('phase').textContent = t; }
-function say(speaker, line) { $('speaker').textContent = speaker; $('line').textContent = line; }
+// スマホではPCキー表記を出さない。ボタン名・ジェスチャーの言葉に置換する
+function touchText(t) {
+  if (!isTouchDevice || typeof t !== 'string') return t;
+  return t
+    .replace(/Rキーで/g, '「姿」ボタンで').replace(/Cキー忍び足/g, '「忍び足」ボタン').replace(/Cキーで/g, '「忍び足」ボタンで')
+    .replace(/Lキーで/g, '「明かり」ボタンで').replace(/Eキーで/g, '「行動」ボタンで').replace(/Eキーを押して/g, '「行動」ボタンを押して')
+    .replace(/Fキーで/g, '「襲撃」ボタンで').replace(/Tキーで/g, '「話す」ボタンで').replace(/Mキー／タブ/g, '右上の記録ボタン')
+    .replace(/<b>R<\/b>で/g, '<b>「姿」ボタン</b>で').replace(/<b>E<\/b>で/g, '<b>「行動」ボタン</b>で')
+    .replace(/<b>Eで/g, '<b>「行動」ボタンで').replace(/<b>F<\/b>で/g, '<b>「襲撃」ボタン</b>で')
+    .replace(/<b>E<\/b>で起きる/g, '<b>「行動」ボタン</b>で起きる')
+    .replace(/スペースキーを連打/g, '画面を連打').replace(/Spaceで/g, '上フリックで').replace(/Shiftで/g, 'スティック深押しで')
+    .replace(/WASDで/g, 'スティックで').replace(/ダッシュは/g, '走る（スティック深押し）と');
+}
+function say(speaker, line) { $('speaker').textContent = speaker; $('line').textContent = touchText(line); $('dialogue').classList.remove('expanded'); }
 const AVATAR_COLORS = ['#ffd97a','#a8d0e8','#f2b8c6','#b8e6b0','#d8c8f2','#f2d0a8','#a8e6dd','#f2a8a8','#c8d8f2'];
 function avatarColor(name) {
   const i = people.findIndex((p) => p.name === name);
@@ -1304,9 +1317,9 @@ function refreshGuide() {
   if (state.ghost) { objective = '幽霊として村を見守っている'; hint = 'WASD 移動 / Space 上昇 / Shift 下降'; }
   if (state.chatTarget) { objective = `${state.chatTarget.name}と話している。入力欄から発言する`; hint = '送信で発言 / 会話を終えるボタンで戻る'; }
   const key = objective + '|' + hint;
-  if (key === lastGuide) return;
+  if (key === lastGuide) { refreshTouchButtons(); return; }
   lastGuide = key;
-  $('objective').innerHTML = objective ? '<span class="objLabel">今やること</span>' + objective : '';
+  $('objective').innerHTML = objective ? '<span class="objLabel">今やること</span>' + touchText(objective) : '';
   $('objective').style.display = objective ? 'block' : 'none';
   // 操作ガイドはキーキャップ＋短い言葉のチップ列（今使えるキーだけ）
   $('hint').innerHTML = hint ? hint.split(' / ').map((seg) => {
@@ -1323,14 +1336,16 @@ function refreshTouchButtons() {
   if (!isTouchDevice) return;
   const ph = state.phase, role = player.role;
   const show = new Set();
-  if (['intro', 'morning'].includes(ph) && player.alive) ['e', 't', ' ', 'shift'].forEach((k) => show.add(k));
+  // 走る=スティック深押し/ダブルタップ、上フリック=ジャンプ。常時ボタンは置かない
+  if (['intro', 'morning'].includes(ph) && player.alive) ['e', 't'].forEach((k) => show.add(k));
   if (ph === 'night' && player.alive && !player.sleeping) {
-    ['e', 't', 'l', 'c', ' ', 'shift'].forEach((k) => show.add(k));
+    ['e', 't', 'c'].forEach((k) => show.add(k));
+    if (!player.wolfForm) show.add('l');
     if (role === 'wolf') { show.add('r'); if (player.wolfForm) show.add('f'); }
     if (role === 'hunter') show.add('f');
   }
   if (ph === 'night' && player.sleeping) show.add('e');
-  if (state.ghost) [' ', 'shift'].forEach((k) => show.add(k));
+  if (state.ghost) ['c'].forEach((k) => show.add(k));
   document.querySelectorAll('#touchBtns .tbtn').forEach((b) => {
     const k = b.dataset.tkey || b.dataset.thold;
     b.classList.toggle('show', show.has(k));
@@ -1547,32 +1562,48 @@ const keys = {};
 const joy = { x: 0, y: 0, mag: 0 };
 const isTouchDevice = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 if (isTouchDevice) document.body.classList.add('touch');
+let joyDash = false; // スティック深押し/ダブルタップでダッシュ固定（PUBG式）
 function setupTouchUi() {
   const base = $('joyBase'), knob = $('joyKnob');
   if (!base) return;
-  let joyId = null;
+  let joyId = null, deepSince = 0, lastTap = 0;
   const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px,${dy}px)`; };
-  base.addEventListener('pointerdown', (e) => { joyId = e.pointerId; try { base.setPointerCapture(e.pointerId); } catch {} move(e); e.preventDefault(); });
+  const setDash = (on) => { joyDash = on; base.classList.toggle('dash', on); };
+  base.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation(); sound.unlock();
+    const now = performance.now();
+    if (now - lastTap < 320) setDash(!joyDash); // スティックのダブルタップでダッシュ切替
+    lastTap = now;
+    joyId = e.pointerId; try { base.setPointerCapture(e.pointerId); } catch {} move(e);
+  });
   base.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) move(e); });
-  const end = (e) => { if (e.pointerId !== joyId) return; joyId = null; joy.x = joy.y = joy.mag = 0; setKnob(0, 0); };
+  const end = (e) => {
+    if (e.pointerId !== joyId) return;
+    joyId = null; joy.x = joy.y = joy.mag = 0; deepSince = 0; setKnob(0, 0); setDash(false);
+  };
   base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
   function move(e) {
     const r = base.getBoundingClientRect();
     let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
-    const max = r.width / 2 - 8, len = Math.hypot(dx, dy);
+    const max = r.width / 2 - 6, len = Math.hypot(dx, dy);
     if (len > max) { dx *= max / len; dy *= max / len; }
     setKnob(dx, dy);
     joy.x = dx / max; joy.y = dy / max; joy.mag = Math.min(1, Math.hypot(joy.x, joy.y));
+    // 深押し: 端まで倒し続けたらダッシュ固定。倒しを戻すと解除
+    if (joy.mag > 0.96) {
+      if (!deepSince) deepSince = performance.now();
+      else if (performance.now() - deepSince > 220) setDash(true);
+    } else { deepSince = 0; if (joy.mag < 0.35) setDash(false); }
   }
   document.querySelectorAll('[data-tkey]').forEach((b) => {
-    b.addEventListener('pointerdown', (e) => { e.preventDefault(); sound.unlock(); pressKey(b.dataset.tkey); });
-    b.addEventListener('pointerup', () => { keys[b.dataset.tkey] = false; });
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); sound.unlock(); pressKey(b.dataset.tkey); refreshTouchButtons(); });
+    const off = (e) => { e.stopPropagation(); keys[b.dataset.tkey] = false; };
+    b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off);
   });
-  document.querySelectorAll('[data-thold]').forEach((b) => {
-    const k = b.dataset.thold;
-    b.addEventListener('pointerdown', (e) => { e.preventDefault(); sound.unlock(); if (k === ' ' && state.struggle) strugglePress(); keys[k] = true; b.classList.add('on'); });
-    const off = () => { keys[k] = false; b.classList.remove('on'); };
-    b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off); b.addEventListener('pointerleave', off);
+  // 説明トーストはタップで展開/折りたたみ
+  $('dialogue').addEventListener('pointerdown', (e) => {
+    if (e.target.tagName === 'BUTTON') return;
+    $('dialogue').classList.toggle('expanded');
   });
 }
 function typingInInput() {
@@ -1610,11 +1641,41 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 addEventListener('focusin', (e) => { if (e.target.tagName === 'INPUT') for (const k in keys) keys[k] = false; });
-let camYaw = 0, camPitch = 0, camDist = 10.5, dragging = false, lastX = 0, lastY = 0; // 一人称: ドラッグで見回す
-renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
-addEventListener('pointerup', () => { dragging = false; });
+let camYaw = 0, camPitch = 0, camDist = 10.5, dragging = false, lastX = 0, lastY = 0;
+// 視点指はpointerIdで固定する。スティック指の動きで視点が跳ねる/離すと視点指が死ぬ問題の対策
+let camPointerId = null, camStartX = 0, camStartY = 0, camStartT = 0, lastCamTap = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (camPointerId !== null) return;
+  camPointerId = e.pointerId; dragging = true;
+  lastX = camStartX = e.clientX; lastY = camStartY = e.clientY; camStartT = performance.now();
+  if (state.struggle) strugglePress();
+});
+const camEnd = (e) => {
+  if (e.pointerId !== camPointerId) return;
+  camPointerId = null; dragging = false;
+  if (!isTouchDevice) return;
+  const dx = e.clientX - camStartX, dy = e.clientY - camStartY, dtMs = performance.now() - camStartT;
+  // 上フリック=ジャンプ（幽霊は上昇）
+  if (dy < -56 && Math.abs(dy) > Math.abs(dx) * 1.4 && dtMs < 380) {
+    keys[' '] = true; setTimeout(() => { keys[' '] = false; }, 260);
+    return;
+  }
+  // 下フリック=忍び足切替（幽霊は下降）
+  if (dy > 56 && Math.abs(dy) > Math.abs(dx) * 1.4 && dtMs < 380) {
+    if (state.ghost) { keys['shift'] = true; setTimeout(() => { keys['shift'] = false; }, 500); }
+    else pressKey('c');
+    return;
+  }
+  // 画面ダブルタップ=行動
+  if (Math.hypot(dx, dy) < 14 && dtMs < 300) {
+    const now = performance.now();
+    if (now - lastCamTap < 340) { pressKey('e'); lastCamTap = 0; } else lastCamTap = now;
+  }
+};
+addEventListener('pointerup', camEnd);
+addEventListener('pointercancel', camEnd);
 addEventListener('pointermove', (e) => {
-  if (!dragging) return;
+  if (!dragging || e.pointerId !== camPointerId) return;
   const sens = appSettings.mouseSensitivity || 1.0;
   camYaw -= (e.clientX - lastX) * 0.005 * sens;
   camPitch = Math.max(-0.85, Math.min(0.85, camPitch + (e.clientY - lastY) * 0.004 * sens));
@@ -1668,12 +1729,12 @@ function collide(pos, prev = null) {
 }
 // 経路: 家を横切る直線は、その家の角を回り込む経路にする（反射層の経路探索）。
 // 中央の家に壁押し付け状態で止まる問題（2026-12-15）への対策。
-function segHitsHouse(a, b, o, pad = 0.9) {
+function segHitsHouse(a, b, o, pad = 0.55) {
   const l0 = houseLocal(o, a), l1 = houseLocal(o, b);
   const A = 2.7 + pad, B = 2.3 + pad;
-  // 目的地や出発点が家の中・ドア前なら、その家は障害物にしない
-  if (Math.abs(l1.a) < A && Math.abs(l1.b) < B) return false;
-  if (Math.abs(l0.a) < A && Math.abs(l0.b) < B) return false;
+  // 家の中が始点/終点の場合はドア経由ルーティング側で処理するので障害物にしない
+  if (Math.abs(l1.a) < 2.55 && Math.abs(l1.b) < 2.15) return false;
+  if (Math.abs(l0.a) < 2.55 && Math.abs(l0.b) < 2.15) return false;
   return segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: -B }, { x: A, z: B })
     || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: B }, { x: A, z: -B })
     || segCross({ x: l0.a, z: l0.b }, { x: l1.a, z: l1.b }, { x: -A, z: -B }, { x: A, z: -B })
@@ -1690,8 +1751,34 @@ function segHitsHall(a, b, pad = 1.0) {
     || segCross(l0, l1, { x: -A, z: -B }, { x: A, z: -B })
     || segCross(l0, l1, { x: -A, z: B }, { x: A, z: B });
 }
+function houseContaining(pos) {
+  for (const o of people) {
+    const l = houseLocal(o, pos);
+    if (Math.abs(l.a) < 2.55 && Math.abs(l.b) < 2.15) return o;
+  }
+  return null;
+}
+function doorWaypoint(owner, a, b) {
+  const v = houseWorld(owner, a, b);
+  v.doorOwner = owner; // moveNpcが近づいたらドアを開ける
+  return v;
+}
+// 家の中⇔外は必ずドアを通る経路にする。直線で壁に押し付け続ける問題の根治
 function routeTo(from, to, depth = 0) {
-  if (depth > 5) return [to.clone()];
+  if (depth === 0) {
+    const fromHouse = houseContaining(from);
+    const toHouse = houseContaining(to);
+    if (fromHouse && fromHouse !== toHouse) {
+      const out = doorWaypoint(fromHouse, 0, 3.7);
+      return [doorWaypoint(fromHouse, 0, 1.5), out, ...routeTo(out, to, 1)];
+    }
+    if (toHouse && fromHouse !== toHouse) {
+      const front = doorWaypoint(toHouse, 0, 3.7);
+      return [...routeTo(from, front, 1), doorWaypoint(toHouse, 0, 1.5), to.clone()];
+    }
+    if (fromHouse && fromHouse === toHouse) return [to.clone()];
+  }
+  if (depth > 6) return [to.clone()];
   // 公民館（中央の大きな建物）も障害物として回り込む
   if (segHitsHall(from, to)) {
     const corners = [[-9.2, -6.8], [9.2, -6.8], [-9.2, 6.8], [9.2, 6.8]]
@@ -1755,7 +1842,7 @@ function movePlayer(dt) {
       || !['intro', 'night', 'morning'].includes(state.phase)) return;
   const f = ((keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0)) - joy.y;
   const r = ((keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0)) + joy.x;
-  const dash = keys['shift'] && !player.sneaking && stamina > 0.02 && (f || r);
+  const dash = (keys['shift'] || joyDash) && !player.sneaking && stamina > 0.02 && (f || r);
   const staminaCap = 0.35 + 0.65 * (player.energy / 100); // 睡眠不足だと息が続かない
   stamina = Math.max(0, Math.min(staminaCap, stamina + (dash ? -dt * 0.3 : dt * 0.22)));
   // Spaceでジャンプ（2026-12-15）。狼形態は少し高く跳ぶ。
@@ -1794,36 +1881,55 @@ function moveNpc(p, dt) {
   if (!p.alive || p.sleeping || (p.humanControlled && multi.conns.has(people.indexOf(p)))) return;
   if (!p.targetPos && p.waypoints.length) p.targetPos = p.waypoints.shift();
   if (!p.targetPos) return;
+  // ドア経由ウェイポイントに近づいたら自分でドアを開ける（閉まったドアで止まらない）
+  if (p.targetPos.doorOwner && p.mesh.position.distanceTo(p.targetPos) < 2.2) {
+    setDoorOpen(p.targetPos.doorOwner, true);
+  }
   const to = p.targetPos.clone().sub(p.mesh.position); to.y = 0;
   const dist = to.length();
-  if (dist < 0.45) { p.targetPos = null; return; }
+  if (dist < 0.45) { p.targetPos = null; p._stuckT = 0; p._stuckPos = null; return; }
   to.normalize();
   const paceSpeed = p.pace === 'sneak' ? 1.6 : p.pace === 'dash' ? 5.2 : 2.6;
   const wolfBoost = state.phase === 'night' && p.role === 'wolf' && p.wolfForm ? 1.5 : 1;
   const sp = (p.nightAction === 'flee' || p.nightAction === 'bell-run') ? 4.6 * wolfBoost
     : paceSpeed * wolfBoost * (0.82 + 0.18 * (p.energy / 100));
   const prev = p.mesh.position.clone();
-  p.mesh.position.addScaledVector(to, sp * dt);
+  const step = sp * dt;
+  p.mesh.position.addScaledVector(to, step);
   if (collide(p.mesh.position, prev)) {
-    const tryX = prev.clone(); tryX.x += to.x * sp * dt;
-    const tryZ = prev.clone(); tryZ.z += to.z * sp * dt;
-    if (!wallBlocked(prev, tryX)) p.mesh.position.copy(tryX);
-    else if (!wallBlocked(prev, tryZ)) p.mesh.position.copy(tryZ);
-    else {
-      // 壁に押し付け状態: 最終目的地へ角を回り込む経路を引き直す
-      const dest = (p.waypoints && p.waypoints.length) ? p.waypoints[p.waypoints.length - 1] : p.targetPos;
-      p.waypoints = routeTo(p.mesh.position, dest);
-      p.targetPos = null;
+    // 壁スライド: 進行方向を左右に振って、壁に沿って進める角度を探す（世界軸試行は回転した壁に効かない）
+    let slid = false;
+    for (const deg of [35, -35, 65, -65, 90, -90]) {
+      const rad = deg * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      const dir = new THREE.Vector3(to.x * cos - to.z * sin, 0, to.x * sin + to.z * cos);
+      const cand = prev.clone().addScaledVector(dir, step);
+      if (!wallBlocked(prev, cand)) { p.mesh.position.copy(cand); slid = true; break; }
     }
-  }
-  // 進めていないのに目的地が遠い場合も、回り込み経路を引き直す
-  p._stuckT = (p._stuckT || 0) + dt;
-  if (p._stuckT > 2.5) {
-    const moved = p._stuckPos ? p.mesh.position.distanceTo(p._stuckPos) : 99;
-    if (moved < 0.35 && dist > 2 && !p.insideHouse) {
+    if (!slid) {
+      p.mesh.position.copy(prev);
       const dest = (p.waypoints && p.waypoints.length) ? p.waypoints[p.waypoints.length - 1] : p.targetPos;
       if (dest) { p.waypoints = routeTo(p.mesh.position, dest); p.targetPos = null; }
     }
+  }
+  // スタック検知: 1.2秒でほぼ進んでいなければ経路を引き直す。家の中でも有効（ドア経由になる）
+  p._stuckT = (p._stuckT || 0) + dt;
+  if (!p._stuckPos) p._stuckPos = p.mesh.position.clone();
+  if (p._stuckT > 1.2) {
+    const moved = p.mesh.position.distanceTo(p._stuckPos);
+    if (moved < 0.22 && dist > 1.0) {
+      const dest = (p.waypoints && p.waypoints.length) ? p.waypoints[p.waypoints.length - 1] : p.targetPos;
+      p._reroutes = (p._reroutes || 0) + 1;
+      if (dest) {
+        let wp = routeTo(p.mesh.position, dest);
+        // 引き直しても同じなら横へ逃げるウェイポイントを挟む
+        if (p._reroutes >= 2) {
+          const side = new THREE.Vector3(-to.z, 0, to.x).multiplyScalar(p._reroutes % 2 ? 2.4 : -2.4);
+          wp = [p.mesh.position.clone().add(side), ...wp];
+          p._reroutes = 0;
+        }
+        p.waypoints = wp; p.targetPos = null;
+      }
+    } else p._reroutes = 0;
     p._stuckT = 0; p._stuckPos = p.mesh.position.clone();
   }
   updateInside(p);
@@ -2866,7 +2972,7 @@ function updateStruggleUi() {
   $('struggleTitle').textContent = st.victim.isPlayer ? '襲われている！'
     : st.attacker.isPlayer ? `${st.victim.name}を押さえ込んでいる` : '襲撃が起きている';
   $('struggleHint').textContent = st.victim.isPlayer
-    ? `スペースキーを連打して振りほどけ（あと${Math.max(0, st.needed - st.progress)}回）`
+    ? touchText(`スペースキーを連打して振りほどけ（あと${Math.max(0, st.needed - st.progress)}回）`)
     : st.attacker.isPlayer
       ? `Fキーを連打して仕留めろ（あと${Math.max(0, st.needed - st.progress)}回）。遅れると逃げられる`
       : '悲鳴の方角へ向かうか、鐘を鳴らすか判断しろ';
@@ -3950,7 +4056,7 @@ setupTouchUi();
 showMenu();
 
 // QA用フック
-window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }),
+window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }), routeTo, setGoalTarget, moveNpc, houseContaining, doorFront, houseWorld, refreshTouchButtons, touchText, getJoy: () => ({ ...joy, dash: joyDash }),
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, prefetchNightActions, joy, pressKey, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,

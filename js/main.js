@@ -1314,7 +1314,32 @@ function refreshGuide() {
     return m ? `<span class="hintItem"><kbd>${m[1]}</kbd>${m[3] || ''}</span>` : `<span class="hintItem">${seg}</span>`;
   }).join('') + '<span class="hintItem"><kbd>M</kbd>村の記録</span>' : '';
   $('hint').style.display = hint ? 'flex' : 'none';
+  refreshTouchButtons();
   refreshAbilities();
+}
+
+// スマホ: 今使えるボタンだけ出す。議論・投票中は操作系を消して文章に集中させる
+function refreshTouchButtons() {
+  if (!isTouchDevice) return;
+  const ph = state.phase, role = player.role;
+  const show = new Set();
+  if (['intro', 'morning'].includes(ph) && player.alive) ['e', 't', ' ', 'shift'].forEach((k) => show.add(k));
+  if (ph === 'night' && player.alive && !player.sleeping) {
+    ['e', 't', 'l', 'c', ' ', 'shift'].forEach((k) => show.add(k));
+    if (role === 'wolf') { show.add('r'); if (player.wolfForm) show.add('f'); }
+    if (role === 'hunter') show.add('f');
+  }
+  if (ph === 'night' && player.sleeping) show.add('e');
+  if (state.ghost) [' ', 'shift'].forEach((k) => show.add(k));
+  document.querySelectorAll('#touchBtns .tbtn').forEach((b) => {
+    const k = b.dataset.tkey || b.dataset.thold;
+    b.classList.toggle('show', show.has(k));
+    if (k === 'f') b.lastChild.textContent = role === 'hunter' ? '撃つ' : '襲撃';
+    if (k === 'l') b.classList.toggle('on', !!player.lanternOn);
+    if (k === 'c') b.classList.toggle('on', !!player.sneaking);
+    if (k === 'r') b.classList.toggle('on', !!player.wolfForm);
+  });
+  $('joyBase').style.display = show.size ? 'block' : 'none';
 }
 
 // ---------- 行動スロット（右下。クールダウンは扇形ゲージ＋残り秒数） ----------
@@ -1457,7 +1482,7 @@ function drawMinimap() {
   ctx.fillText('N', C, 24);
 }
 
-function controls(html) { $('controls').innerHTML = html; }
+function controls(html) { $('controls').innerHTML = html; document.body.classList.toggle('choosing', !!html); }
 function button(label, fn, disabled = false) {
   const b = document.createElement('button'); b.textContent = label; b.disabled = disabled;
   b.onclick = fn; $('controls').appendChild(b); return b;

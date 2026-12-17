@@ -196,47 +196,50 @@
     #hud{min-width:0;padding:7px 11px}
   }
 
-  /* スマホ専用UI（2026-12-17）: 左下ジョイスティック＋右下アクションボタン。
-     Among Us / 原神モバイル式。中央は照準だけ、情報は四隅、親指の届く下部に操作を集約 */
+  /* スマホ専用UI v2（2026-12-17 実機スクショで再設計）
+     原則: ①画面中央〜上半分は世界を見せる ②操作は下部左右の親指圏だけ
+     ③ボタンは今使えるものだけ出す（常時9個は出さない）④文章は下部シートに圧縮し高さ上限
+     ⑤情報は上部1行に集約し重ねない */
   #touchUI{display:none}
   body.touch #touchUI{display:block}
-  body.touch #hint{display:none!important}
-  body.touch #abilities{display:none!important}
-  #joyBase{position:fixed;left:calc(18px + env(safe-area-inset-left,0px));bottom:calc(96px + env(safe-area-inset-bottom,0px));width:124px;height:124px;border-radius:50%;background:rgba(10,13,22,.42);border:1.5px solid rgba(255,255,255,.28);z-index:30;touch-action:none;backdrop-filter:blur(3px)}
-  #joyKnob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:rgba(242,236,220,.88);box-shadow:0 4px 14px rgba(0,0,0,.55)}
-  #touchBtns{position:fixed;right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:30;display:grid;grid-template-columns:repeat(3,62px);gap:10px;touch-action:none}
-  .tbtn{width:62px;height:62px;border-radius:50%;background:rgba(10,13,22,.62);border:1.5px solid rgba(255,255,255,.34);color:var(--ink);font-size:12px;font-weight:800;letter-spacing:.04em;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;backdrop-filter:blur(3px);touch-action:none;-webkit-tap-highlight-color:transparent}
-  .tbtn .tic{font-size:19px;line-height:1}
+  body.touch #hint,body.touch #abilities{display:none!important}
+  #joyBase{position:fixed;left:calc(16px + env(safe-area-inset-left,0px));bottom:calc(22px + env(safe-area-inset-bottom,0px));width:112px;height:112px;border-radius:50%;background:rgba(10,13,22,.38);border:1.5px solid rgba(255,255,255,.26);z-index:30;touch-action:none}
+  #joyKnob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:rgba(242,236,220,.85);box-shadow:0 4px 14px rgba(0,0,0,.5)}
+  #touchBtns{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:30;display:flex;flex-wrap:wrap-reverse;flex-direction:row-reverse;gap:9px;width:196px;justify-content:flex-start;align-items:flex-end;touch-action:none}
+  .tbtn{width:54px;height:54px;border-radius:50%;background:rgba(10,13,22,.55);border:1.5px solid rgba(255,255,255,.3);color:var(--ink);font-size:10.5px;font-weight:800;display:none;flex-direction:column;align-items:center;justify-content:center;gap:0;padding:0;touch-action:none;-webkit-tap-highlight-color:transparent}
+  .tbtn.show{display:flex}
+  .tbtn .tic{font-size:17px;line-height:1.1}
   .tbtn.on{background:rgba(138,109,31,.85);border-color:var(--gold)}
   .tbtn:active{background:rgba(61,74,120,.9)}
-  #tbtnAction{width:76px;height:76px;background:rgba(138,109,31,.78);border-color:var(--gold);font-size:13px}
-  body.touch #leftBottom{left:calc(14px + env(safe-area-inset-left,0px));bottom:auto;top:calc(86px + env(safe-area-inset-top,0px))}
-  body.touch #minimapWrap{width:86px;height:86px}
-  body.touch .vitalRow{width:86px}
+  #tbtnAction{width:72px;height:72px;background:rgba(138,109,31,.8);border-color:var(--gold);font-size:12px}
+  /* 選択肢が出ている間は操作系を引っ込める（文章と選択が主役） */
+  body.touch.choosing #touchUI{opacity:.18;pointer-events:none}
+  body.touch #hud{top:calc(8px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));padding:5px 9px;min-width:0}
+  body.touch #hud .hudDay{font-size:13px}
+  body.touch #hud .hudRow{font-size:11px;margin-top:2px}
+  body.touch #topRightBtns{top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px))}
+  body.touch #settingsTab,body.touch #recordTab{padding:6px 10px;font-size:11.5px}
+  body.touch #topBar{top:calc(52px + env(safe-area-inset-top,0px));max-width:94vw}
+  body.touch #phase{font-size:12px}
+  body.touch #objective{font-size:11.5px;padding:4px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:92vw}
+  body.touch #leftBottom{left:calc(10px + env(safe-area-inset-left,0px));bottom:auto;top:calc(112px + env(safe-area-inset-top,0px))}
+  body.touch #minimapWrap{width:62px;height:62px}
+  body.touch .vitalRow{width:62px}
+  body.touch .vitalLabel{display:none}
   body.touch #stateChips{display:none}
-  body.touch #hud{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));padding:6px 10px}
-  body.touch #hud .hudDay{font-size:14px}
-  body.touch #topBar{top:calc(8px + env(safe-area-inset-top,0px));max-width:56vw}
-  body.touch #phase{font-size:13px}
-  body.touch #objective{font-size:12px;white-space:normal;text-align:center}
-  body.touch #topRightBtns{top:calc(10px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px))}
-  body.touch #settingsTab,body.touch #recordTab{padding:7px 11px;font-size:12px}
-  body.touch #dialogue{left:10px;right:10px;width:auto;min-width:0;bottom:calc(228px + env(safe-area-inset-bottom,0px));padding:8px 14px 10px}
-  body.touch #line{font-size:14.5px}
-  body.touch #controls button{padding:11px 20px;font-size:14.5px;min-height:46px}
-  body.touch #prompt{bottom:calc(340px + env(safe-area-inset-bottom,0px));font-size:13px;max-width:92vw;white-space:normal;text-align:center}
-  body.touch #chatPanel{left:0;right:0;top:auto;bottom:0;width:auto;height:72dvh;border-radius:18px 18px 0 0}
+  body.touch #dialogue{left:8px;right:8px;width:auto;min-width:0;bottom:calc(148px + env(safe-area-inset-bottom,0px));max-height:32dvh;overflow-y:auto;padding:8px 13px 10px}
+  body.touch #line{font-size:14px;line-height:1.5}
+  body.touch #controls button{padding:10px 18px;font-size:14px;min-height:44px}
+  body.touch #prompt{bottom:calc(148px + env(safe-area-inset-bottom,0px));font-size:12.5px;max-width:70vw;white-space:normal;text-align:center}
+  body.touch #chatPanel{left:0;right:0;top:auto;bottom:0;width:auto;height:74dvh;border-radius:18px 18px 0 0}
   body.touch #chatInput{font-size:16px;padding:11px 15px}
-  body.touch #toasts{top:calc(104px + env(safe-area-inset-top,0px))}
-  body.touch #thinking{top:calc(96px + env(safe-area-inset-top,0px));max-width:92vw}
-  body.touch .deck{width:min(250px,72vw);height:min(360px,104vw)}
+  body.touch #toasts{top:calc(96px + env(safe-area-inset-top,0px))}
+  body.touch #thinking{top:calc(92px + env(safe-area-inset-top,0px));max-width:92vw}
+  body.touch .deck{width:min(240px,70vw);height:min(345px,100vw)}
   @media (orientation:landscape) and (max-height:500px){
-    body.touch #dialogue{bottom:calc(150px + env(safe-area-inset-bottom,0px));left:170px;right:230px}
-    body.touch #joyBase{bottom:calc(18px + env(safe-area-inset-bottom,0px))}
-    body.touch #touchBtns{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
-    body.touch #leftBottom{top:calc(64px + env(safe-area-inset-top,0px))}
-    body.touch #minimapWrap{width:64px;height:64px}
-    body.touch .vitalRow{display:none}
+    body.touch #dialogue{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:150px;right:220px;max-height:44dvh}
+    body.touch #topBar{top:calc(6px + env(safe-area-inset-top,0px))}
+    body.touch #leftBottom{display:none}
   }
 </style>
 <script type="importmap">
@@ -347,7 +350,6 @@
     <button class="tbtn" id="tbtnAction" data-tkey="e"><span class="tic">✋</span>行動</button>
     <button class="tbtn" data-thold="shift"><span class="tic">💨</span>走る</button>
     <button class="tbtn" data-thold=" "><span class="tic">⬆️</span>跳ぶ</button>
-    <button class="tbtn" data-tkey="m"><span class="tic">📖</span>記録</button>
   </div>
 </div>
 <script type="module" src="./js/main.js"></script>

@@ -1065,9 +1065,28 @@ function touchText(t) {
     .replace(/<b>Eで/g, '<b>「行動」ボタンで').replace(/<b>F<\/b>で/g, '<b>「襲撃」ボタン</b>で')
     .replace(/<b>E<\/b>で起きる/g, '<b>「行動」ボタン</b>で起きる')
     .replace(/スペースキーを連打/g, '画面を連打').replace(/Spaceで/g, '上フリックで').replace(/Shiftで/g, 'スティック深押しで')
-    .replace(/WASDで/g, 'スティックで').replace(/ダッシュは/g, '走る（スティック深押し）と');
+    .replace(/WASDで/g, 'スティックで').replace(/ダッシュは/g, '走る（スティック深押し）と')
+    .replace(/Eで/g, '「行動」ボタンで').replace(/Fで/g, '「襲撃」ボタンで').replace(/Tで/g, '「話す」ボタンで');
 }
-function say(speaker, line) { $('speaker').textContent = speaker; $('line').textContent = touchText(line); $('dialogue').classList.remove('expanded'); }
+let dialogueTimer = null;
+function dialogueHasButtons() { return $('controls').children.length > 0; }
+function showDialogue() { $('dialogue').classList.remove('dlgHidden'); }
+// スマホでは説明を常時出さない。ボタンが無い表示は数秒で消える小トーストにする
+function scheduleDialogueHide() {
+  clearTimeout(dialogueTimer);
+  if (!isTouchDevice || dialogueHasButtons()) return;
+  const len = ($('line').textContent || '').length;
+  dialogueTimer = setTimeout(() => {
+    if (!dialogueHasButtons()) $('dialogue').classList.add('dlgHidden');
+  }, Math.min(8000, Math.max(3600, 2600 + len * 55)));
+}
+function say(speaker, line) {
+  $('speaker').textContent = speaker;
+  $('line').textContent = touchText(line);
+  $('dialogue').classList.remove('expanded');
+  showDialogue();
+  scheduleDialogueHide();
+}
 const AVATAR_COLORS = ['#ffd97a','#a8d0e8','#f2b8c6','#b8e6b0','#d8c8f2','#f2d0a8','#a8e6dd','#f2a8a8','#c8d8f2'];
 function avatarColor(name) {
   const i = people.findIndex((p) => p.name === name);
@@ -1121,6 +1140,7 @@ function toast(who, text) {
 function setRecordOpen(on) {
   state.recordOpen = on;
   $('chatPanel').classList.toggle('closed', !on);
+  document.body.classList.toggle('recordOpen', on);
   // パネルを閉じる時、内部の入力欄にフォーカスが残っていたら外す（移動キー復活）
   if (!on && $('chatPanel').contains(document.activeElement)) document.activeElement.blur();
   if (on) {
@@ -1158,8 +1178,27 @@ function syncSettingsUi() {
   $('sensVal').textContent = `${appSettings.mouseSensitivity.toFixed(1)}x`;
   $('qualitySelect').value = appSettings.quality;
 }
+function fillHowto() {
+  const started = !['menu', 'prologue', 'card'].includes(state.phase);
+  const partner = player.role === 'wolf' ? people.find((q) => q.role === 'wolf' && !q.isPlayer) : null;
+  const roleList = ['wolf', 'seer', 'guard', 'hunter', 'villager']
+    .map((r) => `<b>${ROLE_JP[r]}</b>　${touchText(ROLE_DESC[r])}`).join('<br>');
+  const controlsText = isTouchDevice
+    ? '左下スティックで移動（深押し・ダブルタップで走る）。画面スワイプで見回し、上フリックでジャンプ、下フリックで忍び足、画面ダブルタップで行動。右下のボタンで話す・明かり・姿・襲撃。'
+    : 'WASDで移動、ドラッグで見回し、Spaceでジャンプ、Shiftで走る。E行動／T話す／C忍び足／L明かり／R姿を変える／F襲撃・撃つ／M村の記録。';
+  $('howtoBody').innerHTML =
+    (started
+      ? `<div class="howtoHead">あなたの役職</div><b>${ROLE_JP[player.role]}</b>　${touchText(ROLE_DESC[player.role])}` +
+        (partner ? `<br>相方の人狼: ${partner.name}` : '') +
+        `<br>${ROLE_WIN[player.role]}`
+      : `<div class="howtoHead">あなたの役職</div>役職カードをめくると分かる。`) +
+    `<div class="howtoHead">遊び方</div>` +
+    `夕方に村へ着き、夜は役職の行動を自分の足で行う。朝に犠牲者が発表され、公民館で議論して投票で処刑する。1日目は処刑投票なしで、まず夜を迎える。目撃したことだけが議論の材料になる。` +
+    `<div class="howtoHead">役職一覧</div>${roleList}` +
+    `<div class="howtoHead">操作</div>${controlsText}`;
+}
 function openSettings(on) {
-  if (on) syncSettingsUi();
+  if (on) { syncSettingsUi(); fillHowto(); }
   $('settingsModal').style.display = on ? 'flex' : 'none';
 }
 $('settingsTab').onclick = () => { sound.unlock(); openSettings(true); };
@@ -1267,6 +1306,7 @@ function updateVitals() {
 
 // フェーズごとに「今やること」1行と、今使えるキーだけを表示する
 let lastGuide = '';
+let lastObjPhaseKey = '', objTimer = null;
 function refreshGuide() {
   const role = player.role;
   let objective = '', hint = '';
@@ -1321,6 +1361,16 @@ function refreshGuide() {
   lastGuide = key;
   $('objective').innerHTML = objective ? '<span class="objLabel">今やること</span>' + touchText(objective) : '';
   $('objective').style.display = objective ? 'block' : 'none';
+  // スマホでは目的ピルを常時出さない。フェーズが変わった時だけ数秒出して消す
+  if (isTouchDevice) {
+    const phaseKey = state.phase + (state.chatTarget ? ':chat' : '') + (state.ghost ? ':ghost' : '');
+    if (phaseKey !== lastObjPhaseKey) {
+      lastObjPhaseKey = phaseKey;
+      $('objective').classList.remove('objHidden');
+      clearTimeout(objTimer);
+      objTimer = setTimeout(() => $('objective').classList.add('objHidden'), 4200);
+    }
+  }
   // 操作ガイドはキーキャップ＋短い言葉のチップ列（今使えるキーだけ）
   $('hint').innerHTML = hint ? hint.split(' / ').map((seg) => {
     const m = seg.match(/^(WASD|Shift|ドラッグ|[A-Z])(\s|　)?(.*)$/);
@@ -1358,16 +1408,18 @@ function refreshTouchButtons() {
 }
 
 // ---------- 行動スロット（右下。クールダウンは扇形ゲージ＋残り秒数） ----------
+// ボタンアイコンは単色の線画SVGのみ（イラスト調・絵文字調は使わない。2026-12-18ユーザー指示）
+const lineIcon = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const SLOT_ICON = {
-  lunge: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd97a" stroke-width="2" stroke-linecap="round"><path d="M3 19 L10 12 M7 20 L14 13"/><path d="M13 4 l7 7 M20 4 l-1 6 M20 11 l-6-1" stroke="#ff6a5e"/></svg>',
-  claw: '<svg viewBox="0 0 24 24" fill="none" stroke="#ff6a5e" stroke-width="2.2" stroke-linecap="round"><path d="M6 3 C6 10 5 16 3 21 M12 3 C12 10 11 16 9 21 M18 3 C18 10 17 16 15 21"/></svg>',
-  form: '<svg viewBox="0 0 24 24" fill="#c8c8d4"><path d="M5 21 L8 9 L4 5 L10 7 L12 3 L14 7 L20 5 L16 9 L19 21 Z"/><circle cx="9.5" cy="13" r="1.3" fill="#ff5544"/><circle cx="14.5" cy="13" r="1.3" fill="#ff5544"/></svg>',
-  lantern: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd97a" stroke-width="2" stroke-linecap="round"><path d="M9 3 h6 M10 3 v2 M14 3 v2"/><rect x="7" y="5" width="10" height="13" rx="2"/><circle cx="12" cy="11.5" r="2.6" fill="#ffd97a" stroke="none"/><path d="M8 21 h8"/></svg>',
-  sneak: '<svg viewBox="0 0 24 24" fill="none" stroke="#a8d0e8" stroke-width="2" stroke-linecap="round"><path d="M4 17 q4-1 5-5 l1-4 M13 20 q4-1 5-5 l1-4"/><circle cx="10" cy="5" r="1.6" fill="#a8d0e8" stroke="none"/><circle cx="19" cy="8" r="1.6" fill="#a8d0e8" stroke="none"/></svg>',
-  action: '<svg viewBox="0 0 24 24" fill="none" stroke="#f2ecdc" stroke-width="2" stroke-linecap="round"><path d="M9 11.5 V5 a1.8 1.8 0 0 1 3.6 0 v5 l4.6 1.2 a2 2 0 0 1 1.4 2.4 l-1 5 A3 3 0 0 1 14.6 21 H12 a5 5 0 0 1-4-2.2 L5.4 15 a1.9 1.9 0 0 1 3-2.3 L9 14"/></svg>',
-  talk: '<svg viewBox="0 0 24 24" fill="none" stroke="#8de969" stroke-width="2" stroke-linecap="round"><path d="M4 5 h16 v11 H10 l-5 4 v-4 H4 Z"/></svg>',
-  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd97a" stroke-width="2" stroke-linecap="round"><path d="M12 3 a6 6 0 0 1 6 6 c0 4 1.4 5.6 2.4 6.6 H3.6 C4.6 14.6 6 13 6 9 a6 6 0 0 1 6-6Z"/><circle cx="12" cy="19.4" r="1.9" fill="#ffd97a" stroke="none"/></svg>',
-  gun: '<svg viewBox="0 0 24 24" fill="none" stroke="#e8c87a" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.6" fill="#e8c87a" stroke="none"/><path d="M12 1.5 V6 M12 18 v4.5 M1.5 12 H6 M18 12 h4.5"/></svg>',
+  lunge: lineIcon('<path d="M6.5 3.5c.2 6-.6 11.5-2.3 17M12 3.5c.2 6-.6 11.5-2.3 17M17.5 3.5c.2 6-.6 11.5-2.3 17"/>'),
+  claw: lineIcon('<path d="M6.5 3.5c.2 6-.6 11.5-2.3 17M12 3.5c.2 6-.6 11.5-2.3 17M17.5 3.5c.2 6-.6 11.5-2.3 17"/>'),
+  form: lineIcon('<path d="M5.5 20.5 7.6 10 4.8 5.2 9.8 7 12 3.8 14.2 7l5-1.8L16.4 10l2.1 10.5"/><path d="M9.3 13.2h.01M14.7 13.2h.01" stroke-width="2.6"/>'),
+  lantern: lineIcon('<path d="M9.5 3h5M12 3v2.2"/><path d="M8.2 7.2h7.6l1 10.3H7.2z"/><path d="M7.2 17.5h9.6M9.8 20.5h4.4"/><circle cx="12" cy="12.2" r="1.7"/>'),
+  sneak: lineIcon('<ellipse cx="8.6" cy="15.6" rx="2.6" ry="4.4" transform="rotate(-14 8.6 15.6)"/><ellipse cx="16" cy="8.8" rx="2.6" ry="4.4" transform="rotate(-14 16 8.8)"/>'),
+  action: lineIcon('<path d="M9.2 11.2V5.6a1.55 1.55 0 0 1 3.1 0V10l4 .9a2 2 0 0 1 1.5 2.3l-.9 4.5A3.2 3.2 0 0 1 13.8 20H12a5 5 0 0 1-4-2l-2.7-3.9a1.85 1.85 0 0 1 2.9-2.3l1 1.6"/>'),
+  talk: lineIcon('<path d="M4 5.5h16v10.5H10l-4.5 3.8v-3.8H4z"/><path d="M8 10h8"/>'),
+  bell: lineIcon('<path d="M12 3.5a5.8 5.8 0 0 1 5.8 5.8c0 3.8 1.3 5.4 2.3 6.4H3.9c1-1 2.3-2.6 2.3-6.4A5.8 5.8 0 0 1 12 3.5Z"/><path d="M10 19.2a2.1 2.1 0 0 0 4 0"/>'),
+  gun: lineIcon('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.1"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>'),
 };
 let abilitySlots = [];
 let lastAbilityKey = '';
@@ -1497,10 +1549,22 @@ function drawMinimap() {
   ctx.fillText('N', C, 24);
 }
 
-function controls(html) { $('controls').innerHTML = html; document.body.classList.toggle('choosing', !!html); }
+function syncDialogueButtons() {
+  // 選択肢が多い時（投票・占い先）は広い配置にして全ボタンが押せるようにする
+  $('dialogue').classList.toggle('many', $('controls').children.length >= 3);
+  if (dialogueHasButtons()) { clearTimeout(dialogueTimer); showDialogue(); }
+  else scheduleDialogueHide();
+}
+function controls(html) {
+  $('controls').innerHTML = html;
+  document.body.classList.toggle('choosing', !!html);
+  syncDialogueButtons();
+}
 function button(label, fn, disabled = false) {
   const b = document.createElement('button'); b.textContent = label; b.disabled = disabled;
-  b.onclick = fn; $('controls').appendChild(b); return b;
+  b.onclick = fn; $('controls').appendChild(b);
+  syncDialogueButtons();
+  return b;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let thinkingTimer = null;
@@ -2022,7 +2086,15 @@ function guardProtects(victim) {
 
 
 // ---------- チャット（グループLINE風パネルの入力欄） ----------
+function setChatAction(label, fn) {
+  const b = $('chatActionBtn');
+  if (!label) { b.classList.remove('show'); b.onclick = null; return; }
+  b.textContent = label;
+  b.onclick = fn;
+  b.classList.add('show');
+}
 function setChatInput(on, title) {
+  if (!on) setChatAction(null);
   $('chatInputRow').style.display = on ? 'flex' : 'none';
   if (title) $('chatTitle').textContent = title;
   if (on) setRecordOpen(true); // 議論・緊急議論・個別会話は入力欄が要るので開く
@@ -2305,6 +2377,7 @@ async function discussionRound() {
   gatherAtHall(); hud();
   say('公民館', '住民が公民館前に集まってきた。議論を始める。下の入力欄から何回でも発言できる。');
   setChatInput(true, '公民館の議論');
+  setChatAction('投票へ進む', () => { if (!state.chatBusy) votePhase(); });
   controls('');
   button('投票へ進む', () => { if (!state.chatBusy) votePhase(); });
   refreshGuide();
@@ -2438,6 +2511,7 @@ function startEmergencyDiscussion() {
   say('緊急議論', '全員が中央に集まった。今見たこと・聞いたことを話せ。発言は自由だ。');
   log('緊急の鐘', '全員が集合し、緊急議論が始まった。');
   setChatInput(true, '緊急議論');
+  setChatAction('議論を終えて朝を迎える', () => { if (!state.chatBusy) { stopDiscussionTimer(); stopDiscussionLoop(); setChatInput(false, '村の記録'); dawn(); } });
   controls('');
   button('議論を終えて朝を迎える', () => { if (!state.chatBusy) { stopDiscussionTimer(); stopDiscussionLoop(); setChatInput(false, '村の記録'); dawn(); } });
   hud(); refreshGuide();
@@ -2706,7 +2780,9 @@ function updatePrompt() {
     if (['intro', 'morning'].includes(state.phase)) {
       const nearP = aimedPerson();
       if (nearP) {
-        el.innerHTML = `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
+        el.innerHTML = isTouchDevice
+          ? `<b>${nearP.p.name}</b>　話しかける`
+          : `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
         el.style.display = 'block'; return;
       }
     }
@@ -2714,16 +2790,20 @@ function updatePrompt() {
   }
   const ctx = playerContext();
   if (ctx) {
+    // 室内の汎用説明はスマホでは出さない（情報を減らす）。対象に照準が合った時だけ出す
+    if (isTouchDevice && ctx.id === 'inside') { el.style.display = 'none'; return; }
     el.innerHTML = ctx.id === 'inside' || ctx.id === 'bell-cut-seen'
-      ? ctx.label
-      : `<kbd>E</kbd>${ctx.label}`;
+      ? touchText(ctx.label)
+      : isTouchDevice ? touchText(ctx.label) : `<kbd>E</kbd>${ctx.label}`;
     el.style.display = 'block'; return;
   }
   const nearP = aimedPerson();
   if (nearP && !nearP.p.insideHouse) {
     el.innerHTML = isAnonWolf(nearP.p, player)
       ? '<b>正体不明の狼</b>'
-      : `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
+      : isTouchDevice
+        ? `<b>${nearP.p.name}</b>　話しかける`
+        : `<b>${nearP.p.name}</b>　<kbd>T</kbd>話しかける`;
     el.style.display = 'block'; return;
   }
   el.style.display = 'none';
@@ -4044,19 +4124,19 @@ function intro() {
   sound.setBgm('day');
   setPhase('1日目・夕方');
   hud();
-  say('霧の村', `あなたは旅人。村に人狼が紛れ込んでいる。あなたの役職は「${ROLE_JP[player.role]}」。${ROLE_DESC[player.role]} 1日目は処刑投票を行わず、まず夜を迎える。`);
+  say('霧の村', '1日目の夕方。夜を迎えるか、村を見て回る。');
   log('村の掟', '1日目の夜は処刑なし。夜は役職の行動を自分の足で行い、翌朝に犠牲者を発表してから公民館で議論・投票する。人狼は夜に何回でも出撃できる。');
   controls('');
   prefetchNightActions();
   button('1日目の夜を迎える', startNight);
-  button('村を歩いてみる', () => { say('村', 'WASDで歩ける。近くの人にはTキーで話しかけられる。準備ができたら夜を迎えよう。'); controls(''); button('1日目の夜を迎える', startNight); });
+  button('村を歩いてみる', () => { say('村', '近くの人に話しかけられる。準備ができたら夜へ。'); controls(''); button('1日目の夜を迎える', startNight); });
   refreshGuide();
 }
 setupTouchUi();
 showMenu();
 
 // QA用フック
-window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }), routeTo, setGoalTarget, moveNpc, houseContaining, doorFront, houseWorld, refreshTouchButtons, touchText, getJoy: () => ({ ...joy, dash: joyDash }),
+window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, abilityDefs, drawMinimap, remember, discussionRound, votePhase, startNight, dawn, showRoleCard, intro, setLantern, sightRadius, noiseRadiusOf, noiseUpdate, onAction, onRoleAction, assignNightBehavior, npcNightTransitions, ringBell, bellPos, NIGHT_LENGTH, setWolfForm, startEmergencyDiscussion, tryTalkNearby, sendChat, refreshGuide, getCam: () => ({ camYaw, camPitch }), routeTo, setGoalTarget, moveNpc, houseContaining, doorFront, houseWorld, refreshTouchButtons, touchText, getJoy: () => ({ ...joy, dash: joyDash }),
   playerContext, houseLocal, houseWorld, doorFront, windowFront, setHouseLight, setWindowBroken, setDoorOpen, setBellRopeCut,
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, prefetchNightActions, joy, pressKey, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,

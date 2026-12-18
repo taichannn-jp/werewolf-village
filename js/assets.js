@@ -107,7 +107,7 @@ export async function loadAllBlenderAssets() {
 
   // Also load ground/path textures for Three.js terrain surfaces if available
   const texLoader = new THREE.TextureLoader();
-  for (const name of ['grass_albedo', 'grass_normal', 'dirt_albedo', 'dirt_normal']) {
+  for (const name of ['grass_albedo', 'grass_normal', 'grass_roughness', 'dirt_albedo', 'dirt_normal', 'dirt_roughness']) {
     const blobUrl = textureBlobs.get(name);
     if (blobUrl) {
       try {

@@ -82,20 +82,67 @@ const state = {
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
+// リアリズム向上（2026-12-18）: ACESトーンマッピングで光の階調を写実寄りに、影は柔らかく
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.getElementById('game').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0d1322);
 scene.fog = new THREE.FogExp2(0x141c30, 0.016);
+// 空は単色でなくグラデーション（天頂→地平線）。霧の色は地平線色に合わせる
+const skyUniforms = {
+  topColor: { value: new THREE.Color(0x2a3854) },
+  horizonColor: { value: new THREE.Color(0x8a7460) },
+};
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(180, 24, 12),
+  new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 vPos; void main(){ vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform vec3 topColor; uniform vec3 horizonColor; varying vec3 vPos;'
+      + 'void main(){ float h = clamp(normalize(vPos).y, 0.0, 1.0);'
+      + ' vec3 c = mix(horizonColor, topColor, pow(h, 0.35)); gl_FragColor = vec4(c, 1.0);'
+      + '\n#include <tonemapping_fragment>'
+      + '\n#include <colorspace_fragment>'
+      + '\n}',
+  }));
+scene.add(skyDome);
+const SKY = {
+  dusk: [0x2a3854, 0x8a7460],
+  night: [0x02040a, 0x0b1220],
+  dawn: [0x3a4c72, 0xb08e6c],
+  day: [0x3d6cae, 0xcfb490],
+};
+let skyState = { top: SKY.dusk[0], horizon: SKY.dusk[1] };
+function setSky(topHex, horizonHex) {
+  skyState = { top: topHex, horizon: horizonHex };
+  skyUniforms.topColor.value.set(topHex);
+  skyUniforms.horizonColor.value.set(horizonHex);
+  scene.fog.color.set(horizonHex);
+  scene.background.set(horizonHex);
+}
+function setSkyPreset(name) { setSky(SKY[name][0], SKY[name][1]); try { moonMesh.visible = name !== 'day'; } catch { /* 初期化前 */ } }
+function setSkyLerp(aName, bName, t) {
+  const top = new THREE.Color(SKY[aName][0]).lerp(new THREE.Color(SKY[bName][0]), t);
+  const hor = new THREE.Color(SKY[aName][1]).lerp(new THREE.Color(SKY[bName][1]), t);
+  setSky(top.getHex(), hor.getHex());
+}
+setSkyPreset('dusk');
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 300);
 const eyeLight = new THREE.PointLight(0xffbe5a, 0, 8.5, 2.1); scene.add(eyeLight);
 
-const hemi = new THREE.HemisphereLight(0x8aa3cc, 0x1c2418, 0.9);
+const hemi = new THREE.HemisphereLight(0x9db4d8, 0x4a4034, 0.9);
 scene.add(hemi);
-const moon = new THREE.DirectionalLight(0xcdd9ff, 1.15);
+const moon = new THREE.DirectionalLight(0xffe3c0, 1.15);
 moon.position.set(-30, 45, -20);
 moon.castShadow = true;
 moon.shadow.camera.left = -55; moon.shadow.camera.right = 55;
 moon.shadow.camera.top = 55; moon.shadow.camera.bottom = -55;
+moon.shadow.bias = -0.0004;
+moon.shadow.normalBias = 0.03;
+moon.shadow.mapSize.set(2048, 2048);
 scene.add(moon);
 const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(3, 24, 24), new THREE.MeshBasicMaterial({ color: 0xf2ead0 }));
 moonMesh.position.set(-70, 55, -90); scene.add(moonMesh);
@@ -537,6 +584,7 @@ const assetsReady = (async () => {
       textures.grass_albedo.repeat.set(28, 28);
       ground.material.map = textures.grass_albedo;
       if (textures.grass_normal) { textures.grass_normal.repeat.set(28, 28); ground.material.normalMap = textures.grass_normal; }
+      if (textures.grass_roughness) { textures.grass_roughness.repeat.set(28, 28); ground.material.roughnessMap = textures.grass_roughness; }
       ground.material.needsUpdate = true;
     }
     if (textures.dirt_albedo) {
@@ -544,6 +592,7 @@ const assetsReady = (async () => {
       for (const vp of villagePaths) {
         vp.material.map = textures.dirt_albedo;
         if (textures.dirt_normal) { textures.dirt_normal.repeat.set(2, 12); vp.material.normalMap = textures.dirt_normal; }
+        if (textures.dirt_roughness) { textures.dirt_roughness.repeat.set(2, 12); vp.material.roughnessMap = textures.dirt_roughness; }
         vp.material.needsUpdate = true;
       }
     }
@@ -694,6 +743,39 @@ const assetsReady = (async () => {
       const fAng = ang + Math.PI / people.length;
       placeProp(assets.fence, Math.sin(fAng) * 37, Math.cos(fAng) * 37, fAng);
     });
+    // 質感の底上げ: 異方性フィルタで斜め視点のボケを減らし、法線を少し強める
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (!m) continue;
+        for (const key of ['map', 'normalMap', 'roughnessMap']) {
+          if (m[key]) m[key].anisotropy = maxAniso;
+        }
+        if (m.normalMap && m.normalScale) m.normalScale.set(1.15, 1.15);
+      }
+    });
+    // 接地影: 建物・木の足元に柔らかい陰りを置く（AO的な陰り。実影の補助）
+    const shadowTex = canvasTex((c, S) => {
+      const g = c.createRadialGradient(S / 2, S / 2, S * 0.08, S / 2, S / 2, S * 0.5);
+      g.addColorStop(0, 'rgba(0,0,0,0.85)');
+      g.addColorStop(0.65, 'rgba(0,0,0,0.45)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.fillRect(0, 0, S, S);
+    }, 1, 1);
+    const contactMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.5, depthWrite: false });
+    const addContact = (x, z, r, y = 0.035) => {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(r, 24), contactMat);
+      m.rotation.x = -Math.PI / 2; m.position.set(x, y, z); m.renderOrder = 1;
+      scene.add(m);
+    };
+    addContact(hallPos.x, hallPos.z, 10.5);
+    addContact(bellPos.x, bellPos.z, 2.6, 0.045);
+    addContact(-9.2, 1.8, 2.2, 0.045);
+    for (const p of people) addContact(p.home.x, p.home.z, 5.2);
+    for (const item of streetLamps) addContact(item.group.position.x, item.group.position.z, 1.1, 0.045);
+    for (const t of treePlacements) addContact(t.x, t.z, 2.4 * t.scale);
   } catch (err) {
     console.warn('[assets] Using box fallback:', err?.message || err);
   }
@@ -1162,9 +1244,11 @@ function applyGraphicsQuality(q) {
   } else if (q === 'medium') {
     renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
     renderer.shadowMap.enabled = true;
+    if (moon.shadow.mapSize.x !== 1024) { moon.shadow.mapSize.set(1024, 1024); if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; } }
   } else {
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.shadowMap.enabled = true;
+    if (moon.shadow.mapSize.x !== 2048) { moon.shadow.mapSize.set(2048, 2048); if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; } }
   }
   renderer.setSize(innerWidth, innerHeight);
 }
@@ -2580,7 +2664,7 @@ function startNight() {
   setPhase(`${state.day}日目・夜`);
   $('nightTimer').style.display = 'block';
   scene.fog.density = 0.075; moon.intensity = 0.05; hemi.intensity = 0.045;
-  scene.background.set(0x03050c);
+  setSkyPreset('night');
   setStreetLamps(false); // 村の明かりは一斉に消える
   people.forEach((p) => setHouseLight(p, false, true));
   setLantern(player, true, false); player.sneaking = false;
@@ -3640,7 +3724,7 @@ function dawn() {
   }
   $('nightTimer').style.display = 'none';
   scene.fog.density = 0.016; moon.intensity = 1.15; hemi.intensity = 0.9;
-  scene.background.set(0x2a3550);
+  setSkyPreset('dawn');
   setStreetLamps(true);
   people.forEach((p) => {
     p.sleeping = false; p.sneaking = false;
@@ -3909,9 +3993,9 @@ function startPractice() {
     playerPos: player.mesh.position.clone(), playerRot: player.mesh.rotation.y,
     camYaw, camPitch,
     npcs: people.filter((p) => !p.isPlayer).map((p) => ({ p, pos: p.mesh.position.clone(), rot: p.mesh.rotation.y, visible: p.mesh.visible })),
-    light: { bg: scene.background.getHex(), fog: scene.fog.density, moon: moon.intensity, hemi: hemi.intensity },
+    light: { sky: { ...skyState }, fog: scene.fog.density, moon: moon.intensity, hemi: hemi.intensity },
   };
-  scene.background.set(0x6f87a8); scene.fog.density = 0.010; moon.intensity = 1.5; hemi.intensity = 1.2;
+  setSkyPreset('day'); scene.fog.density = 0.010; moon.intensity = 1.5; hemi.intensity = 1.2;
   // 相手役1人だけ残し、他は隠す。AIは動かさない
   practice.dummy = people[1];
   for (const p of people) {
@@ -3953,7 +4037,7 @@ function exitPractice() {
       n.p.mesh.visible = n.visible;
       n.p.prevPos.copy(n.pos);
     }
-    if (s.light) { scene.background.set(s.light.bg); scene.fog.density = s.light.fog; moon.intensity = s.light.moon; hemi.intensity = s.light.hemi; }
+    if (s.light) { setSky(s.light.sky.top, s.light.sky.horizon); scene.fog.density = s.light.fog; moon.intensity = s.light.moon; hemi.intensity = s.light.hemi; }
   }
   player._airY = 0; player._jumpV = 0;
   player.sneaking = false;
@@ -4211,7 +4295,7 @@ function playEndingVideo(winner, done) {
 function playEndingScene(winner) {
   const alive = people.filter((q) => q.alive);
   if (winner === 'village') {
-    scene.background.set(0x87a6c8); scene.fog.density = 0.008; moon.intensity = 1.6; hemi.intensity = 1.3;
+    setSkyPreset('day'); scene.fog.density = 0.008; moon.intensity = 1.6; hemi.intensity = 1.3;
     alive.forEach((q, i) => {
       const ang = (i / Math.max(1, alive.length)) * Math.PI * 2;
       setGoalTarget(q, new THREE.Vector3(hallPos.x + Math.sin(ang) * 5, 0, hallPos.z + Math.cos(ang) * 5 + 6)); q.pace = 'dash';
@@ -4232,6 +4316,7 @@ function playEndingScene(winner) {
       scene.fog.density = 0.016 + dark * 0.05;
       moon.intensity = Math.max(0.05, 1.15 - dark);
       hemi.intensity = Math.max(0.03, 0.9 - dark);
+      setSkyLerp('dawn', 'night', Math.min(1, dark));
       if (dark >= 1) clearInterval(iv);
     }, 300);
   }
@@ -4311,7 +4396,7 @@ window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, 
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, prefetchNightActions, joy, pressKey, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
   sound, openSettings, assetsReady, playPrologue, movePlayer, moveNpc, keys, isAnonWolf, seenName, recordWitnesses,
-  setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer, startPractice, exitPractice, practice };
+  setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer, startPractice, exitPractice, practice, setSkyPreset };
 
 // ---------- ループ ----------
 const clock = new THREE.Clock();

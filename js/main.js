@@ -799,10 +799,10 @@ function animatePerson(p, dt, t) {
     const wolfRun = state.phase === 'night' && p.role === 'wolf';
     u.arms[0].rotation.x = wolfRun ? -1.0 + s * 0.5 : -s * 0.8;
     u.arms[1].rotation.x = wolfRun ? -1.0 - s * 0.5 : s * 0.8;
-    p.mesh.position.y = Math.abs(Math.cos(p.animPhase)) * 0.07;
+    p.mesh.position.y = (p._airY || 0) + Math.abs(Math.cos(p.animPhase)) * 0.07; // 空中高さに歩行ボブを足すだけ（ジャンプを消さない）
     u.headG.rotation.x = wolfRun ? 0.22 : 0.04;
     // 足音: 自分・近くの住民（忍び足は小さく、走ると大きい）
-    if (['intro', 'morning', 'night'].includes(state.phase) && !p.sleeping) {
+    if (['intro', 'morning', 'night', 'practice'].includes(state.phase) && !p.sleeping && !(p._airY > 0.05)) {
       const stance = (p.sneaking || p.pace === 'sneak') ? 'sneak' : (p.moveSpeed > 5.2 || p.pace === 'dash') ? 'dash' : 'walk';
       const cadence = stance === 'dash' ? 3.2 : stance === 'sneak' ? 1.55 : 2.35;
       p.stepAcc = (p.stepAcc || 0) + dt * cadence;
@@ -818,7 +818,7 @@ function animatePerson(p, dt, t) {
     u.legs[0].rotation.x *= 0.85; u.legs[1].rotation.x *= 0.85;
     u.arms[0].rotation.x = breathe; u.arms[1].rotation.x = -breathe;
     u.shoulders.position.y = (u.shouldersBaseY ?? 1.8) + breathe * 0.5;
-    p.mesh.position.y *= 0.8;
+    p.mesh.position.y = (p._airY || 0) + (p.mesh.position.y - (p._airY || 0)) * 0.8;
     u.headG.rotation.y = Math.sin(t * 0.45 + p.animPhase * 2) * 0.22;
   }
 }
@@ -1278,6 +1278,11 @@ $('errorCopy').onclick = async () => {
 renderAiErrors();
 
 function hud() {
+  if (state.phase === 'practice') {
+    $('hud').innerHTML = '<div class="hudDay">練習場<small>操作の練習</small></div>';
+    refreshGuide();
+    return;
+  }
   const alive = people.filter((p) => p.alive).length;
   const phaseLabel = { card: '役職確認', intro: '夕方', night: '夜', emergency: '緊急議論', morning: '朝', discussion: '議論', vote: '投票', dead: '死亡', end: '決着' }[state.phase] || '';
   $('hud').innerHTML =
@@ -1291,7 +1296,7 @@ let lastChips = '';
 function updateVitals() {
   $('energyFill').style.width = `${Math.max(0, Math.min(100, player.energy))}%`;
   $('staminaFill').style.width = `${Math.max(0, Math.min(1, stamina)) * 100}%`;
-  $('staminaRow').style.display = state.phase === 'night' && !state.playerHidden ? 'flex' : 'none';
+  $('staminaRow').style.display = (state.phase === 'night' || state.phase === 'practice') && !state.playerHidden ? 'flex' : 'none';
   const chips = [];
   if (state.phase === 'night') {
     if (player.role === 'wolf') chips.push(player.wolfForm ? '<span class="stateChip wolfOn">狼の姿</span>' : '<span class="stateChip">人間の姿</span>');
@@ -1339,6 +1344,9 @@ function refreshGuide() {
     case 'emergency':
       objective = `緊急議論中（残り<b>${fmtRemain(discussionRemaining() ?? EMERGENCY_TIME_LIMIT)}</b>）。<b>発言して</b>、終わったら朝を迎える`;
       hint = '入力欄に書いて送信（何回でも発言できる）'; break;
+    case 'practice':
+      objective = '練習場。左の項目を1つずつ試す。終わったら<b>メニューへ戻る</b>';
+      hint = move + ' / Shift 走る / C 忍び足 / L 明かり / E 行動 / T 話しかける / Esc メニューへ戻る'; break;
     case 'morning':
       objective = '犠牲者を確認して、<b>公民館で議論を始める</b>';
       hint = move + ' / T 近くの人と話す'; break;
@@ -1388,6 +1396,7 @@ function refreshTouchButtons() {
   const show = new Set();
   // 走る=スティック深押し/ダブルタップ、上フリック=ジャンプ。常時ボタンは置かない
   if (['intro', 'morning'].includes(ph) && player.alive) ['e', 't'].forEach((k) => show.add(k));
+  if (ph === 'practice' && player.alive) ['e', 't', 'c', 'l'].forEach((k) => show.add(k));
   if (ph === 'night' && player.alive && !player.sleeping) {
     ['e', 't', 'c'].forEach((k) => show.add(k));
     if (!player.wolfForm) show.add('l');
@@ -1450,6 +1459,12 @@ function abilityDefs() {
       { id: 'bell', key: '', label: '緊急の鐘', icon: 'bell', disabled: state.bellRung || state.bellRopeCut, note: state.bellRung ? '使用済み' : state.bellRopeCut ? '縄が切れている' : '中央でE' },
       { id: 'talk', key: 'T', label: '話す', icon: 'talk' }];
   }
+  if (state.phase === 'practice') return [
+    { id: 'action', key: 'E', label: '行動', icon: 'action' },
+    { id: 'talk', key: 'T', label: '話しかける', icon: 'talk' },
+    { id: 'sneak', key: 'C', label: '忍び足', icon: 'sneak', active: player.sneaking },
+    { id: 'lantern', key: 'L', label: '明かり', icon: 'lantern', active: player.lanternOn },
+  ];
   if (['intro', 'morning'].includes(state.phase)) return [{ id: 'talk', key: 'T', label: '話しかける', icon: 'talk' }];
   return [];
 }
@@ -1686,18 +1701,19 @@ function pressKey(k, e = null) {
   if (k === ' ' && state.struggle) { e?.preventDefault(); strugglePress(); return; }
   if (k === 'e') onAction();
   if (k === 'f') onRoleAction();
-  if (k === 'l' && state.phase === 'night' && player.alive && !player.sleeping) { setLantern(player, !player.lanternOn); hud(); }
+  if (k === 'l' && ['night', 'practice'].includes(state.phase) && player.alive && !player.sleeping) { setLantern(player, !player.lanternOn); if (state.phase === 'practice' && player.lanternOn) practiceMark('lantern'); hud(); }
   if (k === 'r' && state.phase === 'night' && player.alive && player.role === 'wolf' && !player.sleeping) {
     setWolfForm(player, !player.wolfForm);
     if (player.wolfForm) { setLantern(player, false, false); say('変身', '狼の姿になった。暗闇が見え、襲撃でき、移動は1.5倍速い。名札は消え、誰かは分からない。明かりは消えた。Rキーで人間に戻る。'); }
     else { setLantern(player, true, false); say('変身', '人間の姿に戻った。明かりを持ち、村人に紛れられる。襲撃はできない。'); }
     hud();
   }
-  if (k === 'c' && state.phase === 'night' && player.alive) {
+  if (k === 'c' && ['night', 'practice'].includes(state.phase) && player.alive) {
     player.sneaking = !player.sneaking;
     say('忍び足', player.sneaking ? '忍び足になった。遅いが、足音はほぼしない。' : '忍び足をやめた。');
-    hud();
+    hud(); refreshGuide();
   }
+  if (k === 'escape' && state.phase === 'practice') exitPractice();
 }
 addEventListener('keydown', (e) => {
   if (typingInInput()) return; // チャット入力中はWASD等の移動・アクションキーを無効化
@@ -1707,11 +1723,12 @@ addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 addEventListener('focusin', (e) => { if (e.target.tagName === 'INPUT') for (const k in keys) keys[k] = false; });
 let camYaw = 0, camPitch = 0, camDist = 10.5, dragging = false, lastX = 0, lastY = 0;
 // 視点指はpointerIdで固定する。スティック指の動きで視点が跳ねる/離すと視点指が死ぬ問題の対策
-let camPointerId = null, camStartX = 0, camStartY = 0, camStartT = 0, lastCamTap = 0;
+let camPointerId = null, camStartX = 0, camStartY = 0, camStartT = 0, lastCamTap = 0, camStartPitch = 0, camStartYaw = 0;
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (camPointerId !== null) return;
   camPointerId = e.pointerId; dragging = true;
   lastX = camStartX = e.clientX; lastY = camStartY = e.clientY; camStartT = performance.now();
+  camStartPitch = camPitch; camStartYaw = camYaw;
   if (state.struggle) strugglePress();
 });
 const camEnd = (e) => {
@@ -1719,13 +1736,15 @@ const camEnd = (e) => {
   camPointerId = null; dragging = false;
   if (!isTouchDevice) return;
   const dx = e.clientX - camStartX, dy = e.clientY - camStartY, dtMs = performance.now() - camStartT;
-  // 上フリック=ジャンプ（幽霊は上昇）
-  if (dy < -56 && Math.abs(dy) > Math.abs(dx) * 1.4 && dtMs < 380) {
+  // 上フリック=ジャンプ（幽霊は上昇）。フリック中の視点移動は取り消して視点を跳ねさせない
+  if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.4 && dtMs < 380) {
+    camPitch = camStartPitch; camYaw = camStartYaw;
     keys[' '] = true; setTimeout(() => { keys[' '] = false; }, 260);
     return;
   }
   // 下フリック=忍び足切替（幽霊は下降）
-  if (dy > 56 && Math.abs(dy) > Math.abs(dx) * 1.4 && dtMs < 380) {
+  if (dy > 48 && Math.abs(dy) > Math.abs(dx) * 1.4 && dtMs < 380) {
+    camPitch = camStartPitch; camYaw = camStartYaw;
     if (state.ghost) { keys['shift'] = true; setTimeout(() => { keys['shift'] = false; }, 500); }
     else pressKey('c');
     return;
@@ -1874,7 +1893,7 @@ function movePlayer(dt) {
   // chatTarget が残り続けると移動が永久に止まる（2026-12-15 夜の会話バグ）。
   if (state.chatTarget) {
     const t = state.chatTarget;
-    if (!t.alive || t.sleeping || !['intro', 'morning', 'night'].includes(state.phase)
+    if (!t.alive || t.sleeping || !['intro', 'morning', 'night', 'practice'].includes(state.phase)
         || t.insideHouse !== player.insideHouse
         || t.mesh.position.distanceTo(player.mesh.position) > 7) closePrivateChat();
   }
@@ -1903,20 +1922,23 @@ function movePlayer(dt) {
     }
   }
   if (!player.alive || state.over || state.chatTarget || player.sleeping
-      || !['intro', 'night', 'morning'].includes(state.phase)) return;
+      || !['intro', 'night', 'morning', 'practice'].includes(state.phase)) return;
   const f = ((keys['w'] ? 1 : 0) - (keys['s'] ? 1 : 0)) - joy.y;
   const r = ((keys['d'] ? 1 : 0) - (keys['a'] ? 1 : 0)) + joy.x;
   const dash = (keys['shift'] || joyDash) && !player.sneaking && stamina > 0.02 && (f || r);
   const staminaCap = 0.35 + 0.65 * (player.energy / 100); // 睡眠不足だと息が続かない
   stamina = Math.max(0, Math.min(staminaCap, stamina + (dash ? -dt * 0.3 : dt * 0.22)));
-  // Spaceでジャンプ（2026-12-15）。狼形態は少し高く跳ぶ。
-  if (keys[' '] && player.mesh.position.y <= 0.01 && !player._jumpV) {
+  // ジャンプ（Space／上フリック）。移動入力を保ったまま跳べ、空中でも下の水平移動がそのまま効く。
+  // 高さは _airY で持ち、歩行アニメのボブと分離する（2026-12-18 歩きながらジャンプ）。
+  if (keys[' '] && (player._airY || 0) <= 0.01 && !player._jumpV) {
     player._jumpV = (player.role === 'wolf' && player.wolfForm) ? 6.4 : 5.2;
+    if (state.phase === 'practice') practiceMark('jump');
   }
-  if (player._jumpV || player.mesh.position.y > 0) {
+  if (player._jumpV || (player._airY || 0) > 0) {
     player._jumpV = (player._jumpV || 0) - 14 * dt;
-    player.mesh.position.y += player._jumpV * dt;
-    if (player.mesh.position.y <= 0) { player.mesh.position.y = 0; player._jumpV = 0; }
+    player._airY = (player._airY || 0) + player._jumpV * dt;
+    if (player._airY <= 0) { player._airY = 0; player._jumpV = 0; }
+    player.mesh.position.y = player._airY;
   }
   if (!f && !r) return;
   const wolfBoost = state.phase === 'night' && player.role === 'wolf' && player.wolfForm ? 1.5 : 1;
@@ -1940,6 +1962,11 @@ function movePlayer(dt) {
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
   player.mesh.rotation.y += diff * Math.min(1, dt * 14);
+  if (state.phase === 'practice') {
+    if (player.sneaking) practiceMark('sneak');
+    else if (dash) practiceMark('dash');
+    else practiceMark('walk');
+  }
 }
 function moveNpc(p, dt) {
   if (!p.alive || p.sleeping || (p.humanControlled && multi.conns.has(people.indexOf(p)))) return;
@@ -2205,6 +2232,16 @@ function nearestPerson() {
     .sort((a, b) => a.d - b.d)[0];
 }
 function tryTalkNearby() {
+  if (state.phase === 'practice') {
+    const near = aimedPerson();
+    if (near && practice.dummy && near.p === practice.dummy) {
+      practiceMark('talk');
+      say(practice.dummy.name, '練習相手だよ。本番では、こうやって近くの人に話しかけられる。');
+    } else {
+      say('練習場', '正面の相手に照準を合わせて話しかけてみよう。');
+    }
+    return;
+  }
   if (state.chatTarget || state.over || !player.alive) return;
   if (!['intro', 'morning', 'night'].includes(state.phase) || state.playerHidden) return;
   const near = aimedPerson();
@@ -2777,7 +2814,11 @@ function updatePrompt() {
   const el = $('prompt');
   if (!player.alive || state.over || state.chatTarget) { el.style.display = 'none'; return; }
   if (state.phase !== 'night') {
-    if (['intro', 'morning'].includes(state.phase)) {
+    if (['intro', 'morning', 'practice'].includes(state.phase)) {
+      if (state.phase === 'practice' && aimScore(bellPos.clone().setY(2.2), 7) != null) {
+        el.innerHTML = isTouchDevice ? '鐘を鳴らす' : '<kbd>E</kbd>鐘を鳴らす';
+        el.style.display = 'block'; return;
+      }
       const nearP = aimedPerson();
       if (nearP) {
         el.innerHTML = isTouchDevice
@@ -2810,6 +2851,16 @@ function updatePrompt() {
 }
 
 function onAction() {
+  if (state.phase === 'practice') {
+    if (aimScore(bellPos.clone().setY(2.2), 7) != null) {
+      sound.playBell(bellPos);
+      practiceMark('action');
+      say('練習場', '鐘を鳴らした。本番の夜は、全員が中央に集まってくる。');
+    } else {
+      say('練習場', '中央の鐘に近づいて照準を合わせると行動できる。');
+    }
+    return;
+  }
   if (state.phase !== 'night' || !player.alive || state.over) return;
   const ctx = playerContext();
   if (!ctx) { say('夜', '近くに行動できるものがない。家・鐘・ベッド・電気に近づけ。'); return; }
@@ -3798,6 +3849,123 @@ function startMultiSync() {
   }, 200);
 }
 
+// ---------- 練習場（2026-12-18ユーザー指示。タイトルメニューから入る） ----------
+// 本編と切り離した安全な空間。AI住民・勝敗・時間制限なし。各挙動を1つずつ試せる。
+const practice = { dummy: null, done: new Set(), saved: null, lookAcc: 0, lastYaw: 0, lastPitch: 0 };
+const PRACTICE_ITEMS = [
+  { id: 'look',    touch: '見回す — 画面をスワイプ',        pc: '見回す — ドラッグ' },
+  { id: 'walk',    touch: '歩く — 左下スティック',          pc: '歩く — WASD' },
+  { id: 'dash',    touch: '走る — スティック深押し／ダブルタップ', pc: '走る — Shift＋WASD' },
+  { id: 'jump',    touch: 'ジャンプ — 上フリック（歩きながら可）', pc: 'ジャンプ — Space（歩きながら可）' },
+  { id: 'sneak',   touch: '忍び足 — 下フリック／忍び足ボタン', pc: '忍び足 — C' },
+  { id: 'talk',    touch: '話しかける — 相手を見て「話す」ボタン', pc: '話しかける — 相手を見て T' },
+  { id: 'action',  touch: '行動 — 鐘を見て「行動」ボタン／ダブルタップ', pc: '行動 — 鐘を見て E' },
+  { id: 'lantern', touch: '明かり — 「明かり」ボタン',       pc: '明かり — L' },
+];
+function practiceGuideEl() {
+  let el = document.getElementById('practiceGuide');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'practiceGuide';
+  // 左側の小さい一覧。中央と右下は塞がない（v4のUI方針）
+  el.style.cssText = 'position:fixed;left:calc(8px + env(safe-area-inset-left,0px));top:calc(118px + env(safe-area-inset-top,0px));z-index:25;'
+    + 'background:rgba(10,13,22,.55);border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:8px 11px 9px;'
+    + 'backdrop-filter:blur(5px);max-width:min(258px,68vw);box-sizing:border-box;color:#f2ecdc;font-family:var(--font)';
+  document.body.appendChild(el);
+  return el;
+}
+function renderPracticeGuide() {
+  const el = practiceGuideEl();
+  const rows = PRACTICE_ITEMS.map((it) => {
+    const done = practice.done.has(it.id);
+    return `<div style="display:flex;gap:6px;align-items:baseline;font-size:${isTouchDevice ? 11 : 12.5}px;line-height:1.75;${done ? 'color:#8de969' : 'color:rgba(242,236,220,.92)'}">`
+      + `<span style="flex:0 0 13px;text-align:center">${done ? '✓' : '・'}</span><span>${isTouchDevice ? it.touch : it.pc}</span></div>`;
+  }).join('');
+  const allDone = practice.done.size >= PRACTICE_ITEMS.length;
+  el.innerHTML = `<div style="font-size:${isTouchDevice ? 11 : 12.5}px;font-weight:800;letter-spacing:.14em;color:#ffd97a;margin-bottom:3px">練習場${allDone ? '（全部できた）' : ''}</div>`
+    + rows
+    + `<button id="practiceExit" style="margin-top:7px;padding:${isTouchDevice ? '8px 14px' : '6px 14px'};font-size:12px;min-height:${isTouchDevice ? 38 : 0}px">メニューへ戻る</button>`;
+  $('practiceExit').onclick = () => exitPractice();
+}
+function practiceMark(id) {
+  if (state.phase !== 'practice' || practice.done.has(id)) return;
+  practice.done.add(id);
+  renderPracticeGuide();
+}
+function practiceTick(dt) {
+  // 見回し達成: 視点の累積移動量
+  let dy = camYaw - practice.lastYaw;
+  while (dy > Math.PI) dy -= Math.PI * 2;
+  while (dy < -Math.PI) dy += Math.PI * 2;
+  practice.lookAcc += Math.abs(dy) + Math.abs(camPitch - practice.lastPitch);
+  practice.lastYaw = camYaw; practice.lastPitch = camPitch;
+  if (practice.lookAcc > 0.9) practiceMark('look');
+}
+function startPractice() {
+  state.phase = 'practice';
+  practice.done = new Set();
+  practice.lookAcc = 0;
+  practice.saved = {
+    playerPos: player.mesh.position.clone(), playerRot: player.mesh.rotation.y,
+    camYaw, camPitch,
+    npcs: people.filter((p) => !p.isPlayer).map((p) => ({ p, pos: p.mesh.position.clone(), rot: p.mesh.rotation.y, visible: p.mesh.visible })),
+    light: { bg: scene.background.getHex(), fog: scene.fog.density, moon: moon.intensity, hemi: hemi.intensity },
+  };
+  scene.background.set(0x6f87a8); scene.fog.density = 0.010; moon.intensity = 1.5; hemi.intensity = 1.2;
+  // 相手役1人だけ残し、他は隠す。AIは動かさない
+  practice.dummy = people[1];
+  for (const p of people) {
+    if (p.isPlayer) continue;
+    p.targetPos = null; p.waypoints = [];
+    p.mesh.visible = p === practice.dummy;
+  }
+  practice.dummy.mesh.position.set(1.8, 0, 7);
+  practice.dummy.mesh.rotation.y = Math.atan2(0 - 1.8, 12 - 7);
+  practice.dummy.prevPos.copy(practice.dummy.mesh.position);
+  if (practice.dummy.mesh.userData.label) practice.dummy.mesh.userData.label.visible = true;
+  player.mesh.position.set(0, 0, 12);
+  player.prevPos.copy(player.mesh.position);
+  player._airY = 0; player._jumpV = 0;
+  player.sneaking = false;
+  setLantern(player, false, false);
+  camYaw = 0; camPitch = 0;
+  practice.lastYaw = 0; practice.lastPitch = 0;
+  stamina = 1;
+  sound.setBgm('day');
+  setPhase('練習場');
+  controls('');
+  practiceGuideEl().style.display = 'block';
+  renderPracticeGuide();
+  hud(); refreshGuide(); refreshTouchButtons();
+  say('練習場', '左の項目を1つずつ試してみよう。正面に練習相手、中央に鐘がある。');
+}
+function exitPractice() {
+  if (state.phase !== 'practice') return;
+  const s = practice.saved;
+  if (s) {
+    player.mesh.position.copy(s.playerPos);
+    player.mesh.rotation.y = s.playerRot;
+    player.prevPos.copy(player.mesh.position);
+    camYaw = s.camYaw; camPitch = s.camPitch;
+    for (const n of s.npcs) {
+      n.p.mesh.position.copy(n.pos);
+      n.p.mesh.rotation.y = n.rot;
+      n.p.mesh.visible = n.visible;
+      n.p.prevPos.copy(n.pos);
+    }
+    if (s.light) { scene.background.set(s.light.bg); scene.fog.density = s.light.fog; moon.intensity = s.light.moon; hemi.intensity = s.light.hemi; }
+  }
+  player._airY = 0; player._jumpV = 0;
+  player.sneaking = false;
+  setLantern(player, false, false);
+  practice.dummy = null;
+  practiceGuideEl().style.display = 'none';
+  $('dialogue').classList.add('dlgHidden');
+  controls('');
+  showMenu();
+  hud(); refreshGuide(); refreshTouchButtons();
+}
+
 // ---------- タイトルメニューとプロローグ ----------
 function overlayDiv(id, html) {
   let el = document.getElementById(id);
@@ -3869,10 +4037,12 @@ function showMenu() {
     <div style="opacity:.85;max-width:520px;line-height:1.7">夜は実際に村を歩き、明かりの範囲だけが見える。<br>目撃したことだけが、翌朝の議論の材料になる。</div>
     <button id="menuSingle" style="${MENU_BTN}">シングルプレイ</button>
     <button id="menuMulti" style="${MENU_BTN}">マルチプレイ（キーワード）</button>
+    <button id="menuPractice" style="${MENU_BTN}">練習場（操作の練習）</button>
     <button id="menuSettings" style="${MENU_BTN}">設定</button>`);
   el.style.cssText = MENU_CSS;
   $('menuSingle').onclick = () => { sound.unlock(); el.style.display = 'none'; playPrologue(() => showRoleCard()); };
   $('menuMulti').onclick = () => { sound.unlock(); showMultiMenu(el); };
+  $('menuPractice').onclick = () => { sound.unlock(); el.style.display = 'none'; startPractice(); };
   $('menuSettings').onclick = () => { sound.unlock(); openSettings(true); };
 }
 function showMultiMenu(el) {
@@ -4141,7 +4311,7 @@ window.__WEREWOLF__ = { people, player, state, setRecordOpen, refreshAbilities, 
   knockDoor, breakWindow, cutBellRope, resolveAttack, clawHouseDoor, wallBlocked, strugglePress, endStruggle, isBehind, visualScan, maybeCapture,
   soundEvent, updateInside, applyAiActions, prefetchNightActions, joy, pressKey, getNightPrefetch: () => nightPrefetch, adjustTrust, evaluateDoor, sendDoorChat, startDoorChatAsKnocker, startDoorChatAsOccupant, claimedNameOf, runAiTick, runMorningReflection, recordAiError, aiErrors, aiErrorText, showAiErrors,
   sound, openSettings, assetsReady, playPrologue, movePlayer, moveNpc, keys, isAnonWolf, seenName, recordWitnesses,
-  setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer };
+  setCam: (y, p2) => { camYaw = y; if (p2 != null) camPitch = p2; }, scene, camera, renderer, startPractice, exitPractice, practice };
 
 // ---------- ループ ----------
 const clock = new THREE.Clock();
@@ -4152,9 +4322,10 @@ function animate() {
   const t = clock.elapsedTime;
   recordReplayFrame(dt);
   movePlayer(dt);
-  people.filter((p) => !p.isPlayer).forEach((p) => moveNpc(p, dt));
+  if (state.phase !== 'practice') people.filter((p) => !p.isPlayer).forEach((p) => moveNpc(p, dt));
   if (state.phase === 'night' && !state.over) nightUpdate(dt);
   people.forEach((p) => animatePerson(p, dt, t));
+  if (state.phase === 'practice') practiceTick(dt);
   updatePrompt();
   updateVitals();
   updateAbilities();
@@ -4191,7 +4362,7 @@ function animate() {
   sound.updateListener(player.mesh.position, camYaw);
   // 一人称の手元明かり（自分の体は描かないので光源を目元に置く）
   eyeLight.position.copy(eye).addScaledVector(fwd, 0.6);
-  eyeLight.intensity = state.phase === 'night' && player.lanternOn && !player.sleeping ? 7 : 0;
+  eyeLight.intensity = (state.phase === 'night' || state.phase === 'practice') && player.lanternOn && !player.sleeping ? 7 : 0;
   if (!state.prologueVideo) renderer.render(scene, camera);
 }
 animate();

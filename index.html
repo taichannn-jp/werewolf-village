@@ -283,6 +283,96 @@
     body.touch #dialogue.many{bottom:calc(8px + env(safe-area-inset-bottom,0px));width:min(420px,80vw)}
     body.touch #topBar{top:calc(30px + env(safe-area-inset-top,0px))}
     body.touch #leftBottom{top:calc(34px + env(safe-area-inset-top,0px))}
+    /* 横持ち議論チャット（2026-12-18実機指摘。参照: 荒野行動/PUBG Mobileのバトル中チャット）
+       常識: ログは画面左に半透明で流れ、入力は下部の細いバー。中央と右側の操作領域は塞がない。
+       底シート(54dvh)だと横持ちではヘッダー+入力でログが潰れるため、左側の縦長パネルにする */
+    body.touch #chatPanel{left:calc(8px + env(safe-area-inset-left,0px));right:auto;top:calc(82px + env(safe-area-inset-top,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));width:min(400px,47vw);height:auto;border-radius:14px;background:rgba(10,13,22,.58)}
+    body.touch #chatPanel.closed{transform:translateX(calc(-100% - 24px))}
+    body.touch #chatHead{padding:5px 10px;gap:6px;background:rgba(8,10,18,.35)}
+    body.touch #chatTitle{font-size:11px}
+    body.touch #chatActionBtn{padding:4px 10px;font-size:11px}
+    body.touch #chatClose{font-size:14px;padding:2px 6px}
+    body.touch #log{padding:7px 9px 5px;gap:6px}
+    body.touch .msg{gap:5px;max-width:96%}
+    body.touch .msg .avatar{flex:0 0 22px;width:22px;height:22px;font-size:10.5px}
+    body.touch .msg .who{font-size:9.5px}
+    body.touch .msg .bubble{font-size:12px;line-height:1.42;padding:5px 9px;border-radius:3px 11px 11px 11px;background:rgba(255,255,255,.92)}
+    body.touch .msg.mine .bubble{border-radius:11px 3px 11px 11px}
+    body.touch .msg.system .bubble{font-size:11px;padding:4px 9px}
+    body.touch #chatInputRow{padding:6px;gap:6px;background:rgba(8,10,18,.4)}
+    body.touch #chatInput{padding:6px 12px;background:rgba(17,24,42,.85)}
+    body.touch #chatSend{padding:6px 14px;font-size:12.5px}
+    /* 横持ち全UI監査（2026-12-18「ちゃんと全部良くして」）高さ390px前提で全部縮小し中央を空ける */
+    /* タイトル/マルチメニュー: ボタン4つが画面外に出ていた */
+    #titleMenu{gap:8px!important;padding:10px!important}
+    #titleMenu>div:nth-child(1){font-size:11px!important}
+    #titleMenu>div:nth-child(2){font-size:28px!important}
+    #titleMenu>div:nth-child(3){font-size:12px!important;line-height:1.5!important}
+    #titleMenu button{min-width:230px!important;padding:8px 18px!important;font-size:14px!important}
+    #titleMenu input{padding:7px 12px!important}
+    /* 練習場ガイド: 左上(HUD/マップの下)に圧縮。スティックと重ねない */
+    #practiceGuide{top:calc(90px + env(safe-area-inset-top,0px))!important;max-width:min(254px,34vw)!important;padding:6px 9px 7px!important}
+    #practiceGuide>div{font-size:10px!important;line-height:1.42!important}
+    #practiceExit{margin-top:5px!important;padding:5px 12px!important;min-height:32px!important;font-size:11.5px!important}
+    /* 説明トースト: 左はガイド/スティックが使うので下部中央の小さい帯に */
+    body.touch #dialogue{left:50%;transform:translateX(-50%);width:min(380px,46vw);bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:30dvh;padding:5px 10px 6px}
+    body.touch #dialogue.dlgHidden{transform:translate(-50%,10px)}
+    body.touch #line{font-size:11.5px;line-height:1.4}
+    body.touch #controls button{padding:6px 12px;font-size:12px;min-height:36px}
+    /* 投票: 右側に寄せて小さく。全ボタンが押せる高さは維持 */
+    body.touch #dialogue.many{left:auto;right:calc(8px + env(safe-area-inset-right,0px));transform:none;width:min(400px,52vw);max-height:88dvh}
+    body.touch #dialogue.many #controls{gap:6px}
+    body.touch #dialogue.many #controls button{min-height:40px;padding:7px 5px;font-size:12.5px}
+    /* HUD/マップ/右上ボタン/目的/タイマー */
+    body.touch #hud{padding:2px 8px}
+    body.touch #minimapWrap{width:42px;height:42px}
+    body.touch .vitalRow{width:42px}
+    body.touch #leftBottom{top:calc(32px + env(safe-area-inset-top,0px))}
+    body.touch #settingsTab,body.touch #recordTab{padding:3px 8px;font-size:10px}
+    body.touch #objective{font-size:10px;max-width:48vw}
+    body.touch #nightTimer{width:min(180px,34vw)}
+    body.touch #thinking{top:calc(56px + env(safe-area-inset-top,0px));padding:3px 10px;font-size:10px}
+    body.touch #toasts{top:calc(58px + env(safe-area-inset-top,0px))}
+    body.touch .toast{font-size:10.5px;padding:4px 9px;max-width:42vw}
+    /* 話しかけるポップ: 行動ボタン弧の上に小さく */
+    body.touch #prompt{bottom:calc(142px + env(safe-area-inset-bottom,0px));font-size:10.5px;padding:4px 9px;max-width:44vw}
+    /* スティックとボタン弧を一回り小さく */
+    #joyBase{width:84px;height:84px;bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+    #joyKnob{width:36px;height:36px;margin:-18px}
+    #touchBtns{width:132px;height:132px;bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+    #tbtnAction{width:56px;height:56px;font-size:10.5px}
+    .tbtn[data-tkey="f"]{right:64px;bottom:4px;width:46px;height:46px}
+    .tbtn[data-tkey="r"]{right:6px;bottom:66px;width:44px;height:44px}
+    .tbtn[data-tkey="t"]{right:58px;bottom:58px;width:40px;height:40px}
+    .tbtn[data-tkey="l"]{right:98px;bottom:38px;width:40px;height:40px}
+    .tbtn[data-tkey="c"]{right:92px;bottom:84px;width:40px;height:40px}
+    .tbtn .tic svg{width:17px;height:17px}
+    #tbtnAction .tic svg{width:21px;height:21px}
+    /* 設定: 横に広げて2列。閉じるボタンまでスクロールを減らす */
+    #settingsCard{width:min(660px,94vw);max-height:94dvh;padding:12px 16px;gap:9px;display:grid;grid-template-columns:1fr 1fr;column-gap:18px}
+    #settingsCard h2{font-size:15px;grid-column:1/-1}
+    .settingRow{font-size:12px}
+    #settingsCard .settingRow:nth-child(6){grid-column:1/-1}
+    #howtoBody{font-size:11px;line-height:1.55;columns:2;column-gap:22px}
+    .settingCredit,.settingFoot{grid-column:1/-1}
+    /* 役職カード: 高さ390に収める */
+    #cardOverlay{gap:10px}
+    #cardTitle{font-size:15px}
+    body.touch .deck{width:172px;height:244px}
+    .cardFront{padding:12px 12px 10px}
+    .cardFront .roleIcon{width:68px;height:68px}
+    .cardFront .roleName{font-size:25px;margin-top:4px}
+    .cardFront .roleAbility{font-size:12px;line-height:1.5;margin-top:6px}
+    .cardFront .roleWin{font-size:11px;padding-top:6px}
+    .cardFront .rolePartner{font-size:11.5px}
+    .cardBack .moon{width:58px;height:58px}
+    #cardBtn{font-size:14px;padding:8px 26px}
+    /* プロローグ字幕・襲撃パネル・エラーパネル */
+    #prologueText{font-size:13.5px!important;line-height:1.55!important;padding:8px 14px!important;bottom:6%!important;width:88vw!important}
+    #prologueSkip{padding:6px 12px!important;font-size:12px}
+    body.touch #struggle{bottom:calc(84px + env(safe-area-inset-bottom,0px))!important;width:min(300px,60vw)!important;padding:8px 12px!important}
+    #errorPanel{max-height:92dvh}
+    #errorList{font-size:11px}
   }
 </style>
 <script type="importmap">
